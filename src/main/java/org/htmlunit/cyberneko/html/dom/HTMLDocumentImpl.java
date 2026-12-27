@@ -165,13 +165,7 @@ public class HTMLDocumentImpl extends DocumentImpl implements HTMLDocument {
 
     @Override
     public final NodeList getElementsByTagName(final String tagName) {
-        return new HTMLElementImpl.CaseInsensitiveTagNameList(
-                new HTMLElementImpl(this, "#root") {
-                    @Override
-                    public Node getFirstChild() {
-                        return HTMLDocumentImpl.this.getFirstChild();
-                    }
-                }, tagName);
+        return new HTMLElementImpl.CaseInsensitiveTagNameList(this, tagName);
     }
 
     @Override

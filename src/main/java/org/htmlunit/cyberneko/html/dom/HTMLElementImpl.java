@@ -176,7 +176,7 @@ public class HTMLElementImpl extends ElementImpl implements HTMLElement {
     static final class CaseInsensitiveTagNameList extends DeepNodeListImpl {
         private final boolean matchAll_;
 
-        CaseInsensitiveTagNameList(final HTMLElementImpl root, final String tagName) {
+        CaseInsensitiveTagNameList(final org.htmlunit.cyberneko.xerces.dom.NodeImpl root, final String tagName) {
             super(root, tagName);
             matchAll_ = "*".equals(tagName);
         }

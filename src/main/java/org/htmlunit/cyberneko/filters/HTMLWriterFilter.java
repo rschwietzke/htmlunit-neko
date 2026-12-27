@@ -171,17 +171,7 @@ public class HTMLWriterFilter extends DefaultFilter {
                 case '<' -> fPrinter_.print("&lt;");
                 case '>' -> fPrinter_.print("&gt;");
                 case '\u00a0' -> fPrinter_.print("&nbsp;");
-                default -> {
-                    final String ref = entitiesParser_.lookupEntityRefFor(String.valueOf(c));
-                    if (ref != null) {
-                        fPrinter_.print('&');
-                        fPrinter_.print(ref);
-                        fPrinter_.print(';');
-                    }
-                    else {
-                        fPrinter_.print(c);
-                    }
-                }
+                default -> fPrinter_.print(c);
             }
         }
     }
@@ -202,9 +192,7 @@ public class HTMLWriterFilter extends DefaultFilter {
                         if (c > 0x7f) {
                             final String ref = entitiesParser_.lookupEntityRefFor(String.valueOf(c));
                             if (ref != null) {
-                                fPrinter_.print('&');
                                 fPrinter_.print(ref);
-                                fPrinter_.print(';');
                                 continue;
                             }
                         }

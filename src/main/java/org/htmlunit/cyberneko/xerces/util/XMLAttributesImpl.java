@@ -155,15 +155,19 @@ public class XMLAttributesImpl implements XMLAttributes {
         return length_;
     }
 
+    private static String normalizeType(final String type) {
+        return type != null && type.startsWith("(") ? "NMTOKEN" : type;
+    }
+
     @Override
     public String getType(final int attrIndex) {
-        return (attrIndex >= 0 && attrIndex < length_) ? attributes_.get(attrIndex).type_ : null;
+        return (attrIndex >= 0 && attrIndex < length_) ? normalizeType(attributes_.get(attrIndex).type_) : null;
     }
 
     @Override
     public String getType(final String qName) {
         final int idx = getIndex(qName);
-        return idx >= 0 ? attributes_.get(idx).type_ : null;
+        return idx >= 0 ? normalizeType(attributes_.get(idx).type_) : null;
     }
 
     @Override
@@ -229,13 +233,17 @@ public class XMLAttributesImpl implements XMLAttributes {
 
     @Override
     public String getQName(final int attrIndex) {
-        return (attrIndex >= 0 && attrIndex < length_) ? attributes_.get(attrIndex).name_.getRawname() : null;
+        if (attrIndex < 0 || attrIndex >= length_) {
+            return null;
+        }
+        final String raw = attributes_.get(attrIndex).name_.getRawname();
+        return raw != null ? raw : "";
     }
 
     @Override
     public String getType(final String uri, final String localName) {
         final int idx = getIndex(uri, localName);
-        return idx >= 0 ? attributes_.get(idx).type_ : null;
+        return idx >= 0 ? normalizeType(attributes_.get(idx).type_) : null;
     }
 
     @Override

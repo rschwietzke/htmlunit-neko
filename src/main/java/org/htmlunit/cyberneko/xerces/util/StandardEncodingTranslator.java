@@ -14,7 +14,9 @@
  */
 package org.htmlunit.cyberneko.xerces.util;
 
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 
@@ -39,7 +41,7 @@ public final class StandardEncodingTranslator implements EncodingTranslator {
     public static final Map<String, String> IANA_TO_JAVA_ENCODINGS;
 
     static {
-        final Map<String, String> labels = new HashMap<>(256);
+        final Map<String, String> labels = new LinkedHashMap<>(256);
         // UTF-8
         register(labels, "utf-8", "unicode-1-1-utf-8", "unicode11utf8", "unicode20utf8", "utf-8", "utf8",
                 "x-unicode20utf8");
@@ -61,10 +63,10 @@ public final class StandardEncodingTranslator implements EncodingTranslator {
         register(labels, "iso-8859-8", "csiso88598e", "csisolatinhebrew", "hebrew", "iso-8859-8", "iso-8859-8-e",
                 "iso-ir-138", "iso8859-8", "iso88598", "iso_8859-8", "iso_8859-8:1988", "visual");
         register(labels, "iso-8859-8-i", "csiso88598i", "iso-8859-8-i", "logical");
-        register(labels, "iso-8859-10", "csisolatin6", "iso-8859-10", "iso-ir-157", "iso8859-10", "iso885910",
-                "l6", "latin6");
         register(labels, "iso-8859-13", "iso-8859-13", "iso8859-13", "iso885913");
         register(labels, "iso-8859-14", "iso-8859-14", "iso8859-14", "iso885914");
+        register(labels, "iso-8859-10", "csisolatin6", "iso-8859-10", "iso-ir-157", "iso8859-10", "iso885910",
+                "l6", "latin6");
         register(labels, "iso-8859-15", "csisolatin9", "iso-8859-15", "iso8859-15", "iso885915", "iso_8859-15",
                 "l9");
         register(labels, "iso-8859-16", "iso-8859-16");
@@ -104,7 +106,7 @@ public final class StandardEncodingTranslator implements EncodingTranslator {
         register(labels, "utf-16le", "csunicode", "iso-10646-ucs-2", "ucs-2", "unicode", "unicodefeff",
                 "utf-16", "utf-16le");
         register(labels, "x-user-defined", "x-user-defined");
-        ENCODING_FROM_LABEL = Map.copyOf(labels);
+        ENCODING_FROM_LABEL = Collections.unmodifiableMap(labels);
 
         final Map<String, String> toIana = new HashMap<>(16);
         toIana.put("iso-8859-8-i", "iso-8859-8");

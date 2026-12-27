@@ -79,7 +79,20 @@ public final class SystemIdResolver {
             if (ref.isAbsolute()) {
                 return fixedSystem;
             }
-            return resolve(base, ref).toString();
+            final String resolved = resolve(base, ref).toString();
+            final String baseStr = base.toString();
+            if (resolved.startsWith("file:/") && !resolved.startsWith("file:///")
+                    && (baseSystemId == null || baseSystemId.isEmpty()
+                            || baseSystemId.startsWith("file:///")
+                            || baseSystemId.startsWith("/")
+                            || !baseSystemId.startsWith("file:/"))) {
+                return "file:///" + resolved.substring(6);
+            }
+            if (baseStr.startsWith("file:///") && resolved.startsWith("file:/")
+                    && !resolved.startsWith("file:///")) {
+                return "file:///" + resolved.substring(6);
+            }
+            return resolved;
         }
         catch (final URISyntaxException ignored) {
             return systemId;

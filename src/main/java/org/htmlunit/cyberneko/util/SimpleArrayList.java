@@ -87,7 +87,6 @@ public class SimpleArrayList<T> implements List<T> {
     @Override
     @SuppressWarnings("unchecked")
     public T get(final int index) {
-        checkBounds(index);
         return (T) data_[index];
     }
 
@@ -116,7 +115,6 @@ public class SimpleArrayList<T> implements List<T> {
 
     @Override
     public void clear() {
-        Arrays.fill(data_, 0, size_, null);
         size_ = 0;
     }
 

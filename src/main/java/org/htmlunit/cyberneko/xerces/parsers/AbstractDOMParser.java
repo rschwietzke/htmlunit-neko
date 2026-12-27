@@ -123,7 +123,7 @@ public class AbstractDOMParser extends AbstractXMLDocumentParser {
         }
         catch (final InstantiationException | IllegalAccessException
                 | InvocationTargetException | NoSuchMethodException e) {
-            throw new XNIException(
+            throw new IllegalStateException(
                     DOMMessageFormatter.formatMessage("CannotCreateDocumentClass",
                             new Object[] {fDocumentClass.getName()}), e);
         }

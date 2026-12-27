@@ -419,12 +419,12 @@ public class XMLString implements CharSequence {
     }
 
     /**
-     * Returns the backing array directly (only indices {@code [0, length())} are valid).
+     * Returns a copy of the active characters {@code [0, length())}.
      *
-     * @return internal char array
+     * @return char array of exact length {@link #length()}
      */
     public char[] getChars() {
-        return chars_;
+        return length_ == 0 ? EMPTY_CHARS : Arrays.copyOf(chars_, length_);
     }
 
     @Override
@@ -722,6 +722,9 @@ public class XMLString implements CharSequence {
      * @return 0-based index or {@code -1}
      */
     public int indexOf(final XMLString needle) {
+        if (needle == null) {
+            return -1;
+        }
         final int nlen = needle.length_;
         if (nlen == 0) {
             return 0;

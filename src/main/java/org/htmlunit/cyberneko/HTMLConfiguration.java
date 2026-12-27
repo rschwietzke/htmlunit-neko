@@ -104,7 +104,7 @@ public class HTMLConfiguration implements XMLParserConfiguration {
             ERROR_REPORTER
         };
         addRecognizedProperties(baseProperties);
-        properties_.put(NAMES_ELEMS, "lower");
+        properties_.put(NAMES_ELEMS, "no-change");
         properties_.put(NAMES_ATTRS, "lower");
         properties_.put(ERROR_REPORTER, errorReporter_);
 

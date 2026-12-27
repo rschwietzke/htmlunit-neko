@@ -356,12 +356,6 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
     @Override
     public void setDocumentHandler(final XMLDocumentHandler handler) {
         fDocumentHandler_ = handler;
-        if (handler instanceof HTMLTagBalancingListener listener) {
-            tagBalancingListener = listener;
-        }
-        else {
-            tagBalancingListener = null;
-        }
     }
 
     @Override
@@ -413,7 +407,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
             fDocumentHandler_.startDocument(locator, encoding, namespaceContext, augs);
         }
 
-        if (fDocumentFragment && fFragmentContextStack_ != null && fFragmentContextStack_.length > 0) {
+        if (fFragmentContextStack_ != null && fFragmentContextStack_.length > 0) {
             initFragmentContextStack();
         }
     }
@@ -445,6 +439,9 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
             else if (isRawTextContext(element.code)) {
                 fInRawTextContext_ = true;
             }
+        }
+        if (fInRawTextContext_) {
+            htmlConfiguration_.getDocumentScanner().setFragmentPlainText();
         }
         fSeenAnything = fFragmentContextDepth_ > 0;
     }
@@ -482,13 +479,11 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         if (fIgnoreOutsideContent && !fSeenBodyElement) {
             fLostText_.clear();
         }
-        if (!fSeenRootElement && !fDocumentFragment) {
+        if (!fSeenRootElement && !fDocumentFragment && fFragmentContextDepth_ == 0) {
             if (fReportErrors) {
                 fErrorReporter.reportWarning("HTML2000", null);
             }
-            if (!fSeenAnything || !fLostText_.isEmpty()) {
-                forceStartBody();
-            }
+            forceStartBody();
         }
 
         // Flush buffered after-head entries before closing open elements.
@@ -537,6 +532,20 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         if (shouldBufferAfterHead()) {
             bufferAfterHead(data, augs, false, target);
             return;
+        }
+        if (!fSeenBodyOrFrameset_
+                && fFragmentContextDepth_ == 1
+                && fElementStack.length >= 1
+                && fElementStack.data[0].element.code == HTMLElements.HTML) {
+            if (!fSeenHeadElement) {
+                forceStartElement(HTMLElements.HEAD, "head");
+                forceEndElement(HTMLElements.HEAD);
+            }
+            if (!fSeenBodyElement) {
+                fSeenBodyElement = true;
+                fSeenBodyOrFrameset_ = true;
+                forceStartElement(HTMLElements.BODY, "body");
+            }
         }
         if (fDocumentHandler_ != null) {
             fDocumentHandler_.processingInstruction(target, data, augs);
@@ -694,21 +703,62 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
             return;
         }
 
-        // Special case: table-only elements outside table context in fragments are ignored.
-        if (fDocumentFragment && fFragmentContextDepth_ > 0 && isTableSubElement(elemCode)
-                && !isTableLikeOpen() && !isTemplateOpen()) {
-            notifyIgnoredStart(elem, attrs, augs);
-            return;
+        // Special fragment context rules.
+        if (fFragmentContextDepth_ > 0 && !isForced) {
+            if (isTableSubElement(elemCode) && !isTableLikeOpen() && !isTemplateOpen()) {
+                notifyIgnoredStart(elem, attrs, augs);
+                return;
+            }
+            if (elemCode == HTMLElements.SELECT && fElementStack.isOpen(HTMLElements.SELECT)) {
+                notifyIgnoredStart(elem, attrs, augs);
+                return;
+            }
+            if (elemCode == HTMLElements.P && fElementStack.isOpen(HTMLElements.P)) {
+                int pIdx = -1;
+                for (int i = fElementStack.length - 1; i >= 0; i--) {
+                    if (fElementStack.data[i].element.code == HTMLElements.P) {
+                        pIdx = i;
+                        break;
+                    }
+                }
+                if (pIdx >= 0 && pIdx < fFragmentContextDepth_) {
+                    // Close context entries down through <p> emitting null QName end tags (")null").
+                    final QName nullName = new QName(null, null, null, null);
+                    while (fElementStack.length > pIdx) {
+                        final Info popped = fElementStack.pop();
+                        if (fFragmentContextDepth_ > fElementStack.length) {
+                            fFragmentContextDepth_ = fElementStack.length;
+                        }
+                        callEndElement(popped.qname.getRawname() != null ? popped.qname : nullName,
+                                synthesizedAugs());
+                    }
+                }
+            }
+            // When fragment context is {"html"} (no body), synthesize head/body for body content.
+            if (!fSeenBodyOrFrameset_ && fFragmentContextDepth_ == 1
+                    && fElementStack.length >= 1
+                    && fElementStack.data[0].element.code == HTMLElements.HTML) {
+                if (!fSeenHeadElement) {
+                    forceStartElement(HTMLElements.HEAD, "head");
+                    forceEndElement(HTMLElements.HEAD);
+                }
+                if (!fSeenBodyElement) {
+                    fSeenBodyElement = true;
+                    fSeenBodyOrFrameset_ = true;
+                    forceStartElement(HTMLElements.BODY, "body");
+                }
+            }
         }
 
         // Ensure proper html / head / body structure for non-fragment documents.
-        if (!fDocumentFragment && !isForced) {
+        if (!fDocumentFragment && fFragmentContextDepth_ == 0 && !isForced) {
             if (!fSeenRootElement) {
                 forceStartHtml();
             }
             if (!fSeenBodyOrFrameset_) {
                 if (isHeadOnlyElement(elemCode)) {
                     if (!fSeenHeadElement) {
+                        fSeenHeadElement = true;
                         forceStartElement(HTMLElements.HEAD, "head");
                     }
                     else if (!fElementStack.isOpen(HTMLElements.HEAD)
@@ -719,6 +769,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                 else if (isHeadAllowedElement(elemCode) && !fSeenHeadElementEnd_
                         && !fElementStack.isOpen(HTMLElements.BODY)) {
                     if (!fSeenHeadElement) {
+                        fSeenHeadElement = true;
                         forceStartElement(HTMLElements.HEAD, "head");
                     }
                 }
@@ -737,8 +788,12 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
 
         // Auto-close conflicting open elements based on HTMLElements rules.
         if (!isForced) {
-            handleAutoCloseOnStart(element);
-            ensureProperParent(element);
+            if (elemCode != HTMLElements.A && elemCode != HTMLElements.NOBR) {
+                handleAutoCloseOnStart(element);
+            }
+            if (!isElementDepthExceeded()) {
+                ensureProperParent(element);
+            }
         }
 
         // Reopen active formatting elements for phrasing/inline/text-level content where appropriate.
@@ -747,13 +802,14 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         }
 
         if (isElementDepthExceeded()) {
-            notifyIgnoredStart(elem, attrs, augs);
+            callStartElement(elem, attrs, augs);
+            callEndElement(elem, synthesizedAugs());
             return;
         }
 
         // Check duplicate <a> or <nobr> (adoption agency style).
         if (!isForced && (elemCode == HTMLElements.A || elemCode == HTMLElements.NOBR)) {
-            if (isOpenInScope(elemCode, fMaxCloseSearchDepth_)) {
+            if (isOpenInScope(elemCode, fMaxAdoptionDepth_)) {
                 adoptionAgencyEnd(element, elem, augs, true);
             }
         }
@@ -810,7 +866,9 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         if (elemCode == HTMLElements.HTML) {
             if (!fDocumentFragment) {
                 fSeenRootElementEnd = true;
-                notifyIgnoredEnd(elem, augs);
+                if (!fSeenRootElement) {
+                    notifyIgnoredEnd(elem, augs);
+                }
             }
             else {
                 notifyIgnoredEnd(elem, augs);
@@ -821,7 +879,9 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         if (elemCode == HTMLElements.BODY) {
             if (!fDocumentFragment) {
                 fSeenBodyOrFrameset_ = true;
-                notifyIgnoredEnd(elem, augs);
+                if (!fSeenBodyElement) {
+                    notifyIgnoredEnd(elem, augs);
+                }
             }
             else {
                 notifyIgnoredEnd(elem, augs);
@@ -897,8 +957,8 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
             return;
         }
 
-        // General end-tag search bounded by fMaxCloseSearchDepth_.
-        final int matchIndex = findOpenElement(elemCode, elem.getRawname(), fMaxCloseSearchDepth_);
+        // General end-tag search bounded by fMaxContextSearchDepth_.
+        final int matchIndex = findOpenElement(elemCode, elem.getRawname(), fMaxContextSearchDepth_);
         if (matchIndex < fFragmentContextDepth_) {
             notifyIgnoredEnd(elem, augs);
             return;
@@ -928,7 +988,21 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
             return;
         }
 
-        // Before <body> opens in a full document.
+        // Before <body> opens in a full document or html-only fragment context.
+        if (!whitespaceOnly && !fSeenBodyOrFrameset_
+                && fFragmentContextDepth_ == 1
+                && fElementStack.length >= 1
+                && fElementStack.data[0].element.code == HTMLElements.HTML) {
+            if (!fSeenHeadElement) {
+                forceStartElement(HTMLElements.HEAD, "head");
+                forceEndElement(HTMLElements.HEAD);
+            }
+            if (!fSeenBodyElement) {
+                fSeenBodyElement = true;
+                fSeenBodyOrFrameset_ = true;
+                forceStartElement(HTMLElements.BODY, "body");
+            }
+        }
         if (!fDocumentFragment && !fSeenBodyElement && !fAfterFrameset_) {
             if (fElementStack.isOpen(HTMLElements.HEAD)) {
                 final short top = fElementStack.peek().element.code;
@@ -1026,7 +1100,8 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
 
     protected Element getElement(final QName elementName) {
         String name = elementName.getRawname();
-        if (fNamespaces && elementName.getLocalpart() != null && !elementName.getLocalpart().isEmpty()) {
+        if ((name == null || name.isEmpty() || fNamespaces)
+                && elementName.getLocalpart() != null && !elementName.getLocalpart().isEmpty()) {
             name = elementName.getLocalpart();
         }
         final Element element = fElementsProvider_.getElement(name);
@@ -1167,9 +1242,10 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
     }
 
     private void popDownTo(final int targetIndex, final Augmentations augs) {
-        while (fElementStack.length > targetIndex) {
+        final int popCount = fElementStack.length - targetIndex;
+        for (int i = 0; i < popCount; i++) {
             final Info info = fElementStack.pop();
-            final boolean isTarget = fElementStack.length == targetIndex;
+            final boolean isTarget = i == popCount - 1;
             if (fReportErrors && !isTarget) {
                 fErrorReporter.reportWarning("HTML2007",
                         new Object[] {fElementStack.length > 0 ? fElementStack.peek().qname.getRawname() : "",
@@ -1250,7 +1326,8 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         if (code == HTMLElements.TR) {
             if (!isOpenInScope(HTMLElements.TBODY, 3) && !isOpenInScope(HTMLElements.THEAD, 3)
                     && !isOpenInScope(HTMLElements.TFOOT, 3)) {
-                if (fElementStack.length > fFragmentContextDepth_
+                if (fElementStack.length >= fFragmentContextDepth_
+                        && fElementStack.length > 0
                         && fElementStack.peek().element.code == HTMLElements.TABLE) {
                     forceStartElement(HTMLElements.TBODY, "tbody");
                 }
@@ -1262,14 +1339,28 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
             }
         }
         else if (code == HTMLElements.TD || code == HTMLElements.TH) {
-            if (fElementStack.length > fFragmentContextDepth_) {
-                final short top = fElementStack.peek().element.code;
-                if (top == HTMLElements.TABLE) {
-                    forceStartElement(HTMLElements.TBODY, "tbody");
-                    forceStartElement(HTMLElements.TR, "tr");
+            if (fElementStack.length >= fFragmentContextDepth_ && fElementStack.length > 0) {
+                final int limit = Math.max(fFragmentContextDepth_, fElementStack.length - fMaxParentSearchDepth_);
+                boolean foundTr = false;
+                boolean foundRowGroup = false;
+                for (int i = fElementStack.length - 1; i >= limit; i--) {
+                    final short c = fElementStack.data[i].element.code;
+                    if (c == HTMLElements.TR) {
+                        foundTr = true;
+                        break;
+                    }
+                    if (c == HTMLElements.TBODY || c == HTMLElements.THEAD || c == HTMLElements.TFOOT) {
+                        foundRowGroup = true;
+                        break;
+                    }
+                    if (c == HTMLElements.TABLE || c == HTMLElements.TEMPLATE) {
+                        break;
+                    }
                 }
-                else if (top == HTMLElements.TBODY || top == HTMLElements.THEAD
-                        || top == HTMLElements.TFOOT) {
+                if (!foundTr) {
+                    if (!foundRowGroup) {
+                        forceStartElement(HTMLElements.TBODY, "tbody");
+                    }
                     forceStartElement(HTMLElements.TR, "tr");
                 }
             }
@@ -1309,14 +1400,14 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
             return;
         }
 
-        // Save intervening inline/formatting elements, close down to target, then reopen them.
+        // Save intervening elements (for a/nobr un-nesting, include blocks like <div>).
         fReopenList_.clear();
         for (int i = fElementStack.length - 1; i > matchIdx; i--) {
             final Info top = fElementStack.pop();
             if (top.element.code == HTMLElements.FORM) {
                 fOpenedForm = false;
             }
-            if (top.element.isInline() || top.element.isFormatting()) {
+            if (isStart || top.element.isInline() || top.element.isFormatting()) {
                 fReopenList_.add(top);
             }
             callEndElement(top.qname, synthesizedAugs());
@@ -1325,7 +1416,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         // Pop the matching formatting element itself.
         final Info target = fElementStack.pop();
         removeFromFormattingStack(target.element.code);
-        callEndElement(target.qname, augs);
+        callEndElement(target.qname, isStart ? synthesizedAugs() : augs);
 
         // Reopen intervening elements in original order (capped by max adoption depth).
         final int reopenCount = Math.min(fReopenList_.size(), fMaxAdoptionDepth_);
@@ -1334,6 +1425,18 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
             if (!isElementDepthExceeded()) {
                 final XMLAttributes attrs = saved.attributes != null ? saved.attributes : EMPTY_ATTRS;
                 pushAndEmitStart(saved.element, saved.qname, attrs, synthesizedAugs());
+            }
+        }
+        if (isStart && !fReopenList_.isEmpty()) {
+            // Re-open clone of original <a>/<nobr> inside the innermost reopened element.
+            final XMLAttributes cloneAttrs = target.attributes != null ? target.attributes : EMPTY_ATTRS;
+            if (isElementDepthExceeded()) {
+                callStartElement(target.qname, cloneAttrs, synthesizedAugs());
+                callEndElement(target.qname, synthesizedAugs());
+            }
+            else {
+                callStartElement(target.qname, cloneAttrs, synthesizedAugs());
+                callEndElement(target.qname, synthesizedAugs());
             }
         }
         fReopenList_.clear();
@@ -1533,7 +1636,8 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
     private static boolean isHeadAllowedElement(final short code) {
         return code == HTMLElements.META || code == HTMLElements.LINK
                 || code == HTMLElements.STYLE || code == HTMLElements.SCRIPT
-                || code == HTMLElements.NOSCRIPT || code == HTMLElements.TEMPLATE;
+                || code == HTMLElements.NOSCRIPT || code == HTMLElements.NOFRAMES
+                || code == HTMLElements.TEMPLATE;
     }
 
     private static boolean isTableSubElement(final short code) {

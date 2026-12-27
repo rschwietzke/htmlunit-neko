@@ -581,10 +581,10 @@ public abstract class AbstractSAXParser extends AbstractXMLDocumentParser implem
 
         @Override
         public String getEncoding() {
-            if (encoding_ != null) {
-                return encoding_.toUpperCase(Locale.ROOT);
+            if (locator_ != null) {
+                return locator_.getEncoding();
             }
-            return locator_ != null ? locator_.getEncoding() : null;
+            return encoding_;
         }
     }
 }
