@@ -88,6 +88,7 @@ public class NamespaceBinder extends DefaultFilter {
     private short fNamesAttrs_ = NAMES_NO_CHANGE;
     private String fNamespacesURI_ = XHTML_1_0_URI;
     private boolean fNamespaceDeclSeen_;
+    private boolean fCurrentSynthesized_;
 
     public NamespaceBinder(final HTMLConfiguration htmlConfiguration) {
         htmlElements_ = htmlConfiguration.getHtmlElements();
@@ -149,7 +150,13 @@ public class NamespaceBinder extends DefaultFilter {
             final Augmentations augs) throws XNIException {
         if (fNamespaces_) {
             fNamespaceContext_.pushContext();
-            bindNamespaces(element, attrs);
+            fCurrentSynthesized_ = isSynthesizedAugs(augs);
+            try {
+                bindNamespaces(element, attrs);
+            }
+            finally {
+                fCurrentSynthesized_ = false;
+            }
         }
         super.startElement(element, attrs, augs);
     }
@@ -159,7 +166,13 @@ public class NamespaceBinder extends DefaultFilter {
             final Augmentations augs) throws XNIException {
         if (fNamespaces_) {
             fNamespaceContext_.pushContext();
-            bindNamespaces(element, attrs);
+            fCurrentSynthesized_ = isSynthesizedAugs(augs);
+            try {
+                bindNamespaces(element, attrs);
+            }
+            finally {
+                fCurrentSynthesized_ = false;
+            }
         }
         super.emptyElement(element, attrs, augs);
         if (fNamespaces_) {
@@ -167,12 +180,23 @@ public class NamespaceBinder extends DefaultFilter {
         }
     }
 
+    private static boolean isSynthesizedAugs(final Augmentations augs) {
+        return augs != null && augs.isSynthesized();
+    }
+
     @Override
     public void endElement(final QName element, final Augmentations augs) throws XNIException {
         if (fNamespaces_) {
             splitQName(element);
-            if (element.getPrefix() != null) {
-                element.setUri(fNamespaceContext_.getURI(element.getPrefix()));
+            if (!"xmlns".equals(element.getPrefix())) {
+                final String p = element.getPrefix() != null ? element.getPrefix() : "";
+                final String uri = fNamespaceContext_.getURI(p);
+                if (uri != null) {
+                    element.setUri(uri);
+                    if (element.getPrefix() == null && !isSynthesizedAugs(augs)) {
+                        element.setPrefix("");
+                    }
+                }
             }
         }
         super.endElement(element, augs);
@@ -228,15 +252,25 @@ public class NamespaceBinder extends DefaultFilter {
         }
 
         // Insert default XHTML namespace on <html> when requested and no explicit xmlns was seen.
-        if (fInsertNamespaces_ && !fNamespaceDeclSeen_ && element.getPrefix().isEmpty()) {
+        final String elemPrefix = element.getPrefix() != null ? element.getPrefix() : "";
+        if (fInsertNamespaces_ && !fNamespaceDeclSeen_ && elemPrefix.isEmpty()) {
             final Element elem = htmlElements_.getElement(element.getRawname());
             if (elem != null && elem.code == HTMLElements.HTML) {
                 fNamespaceContext_.declarePrefix("", fNamespacesURI_);
             }
         }
 
-        // Bind element URI.
-        element.setUri(fNamespaceContext_.getURI(element.getPrefix()));
+        // Bind element URI (preserve pre-set URI on synthesized elements when unbound).
+        // Elements named "xmlns:foo" do not inherit the attribute-only xmlns namespace URI.
+        if (!"xmlns".equals(elemPrefix)) {
+            final String boundUri = fNamespaceContext_.getURI(elemPrefix);
+            if (boundUri != null || fOverrideNamespaces_) {
+                element.setUri(boundUri);
+                if (boundUri != null && elemPrefix.isEmpty() && !fCurrentSynthesized_) {
+                    element.setPrefix("");
+                }
+            }
+        }
 
         // Bind prefixed attributes.
         for (int i = 0; i < attrCount; i++) {
@@ -262,11 +296,11 @@ public class NamespaceBinder extends DefaultFilter {
             return;
         }
         final int colon = raw.indexOf(':');
-        if (colon > 0 && colon < raw.length() - 1) {
+        if (colon > 0) {
             qname.setValues(raw.substring(0, colon), raw.substring(colon + 1), raw, qname.getUri());
         }
         else {
-            qname.setValues("", raw, raw, qname.getUri());
+            qname.setValues(null, raw, raw, qname.getUri());
         }
     }
 

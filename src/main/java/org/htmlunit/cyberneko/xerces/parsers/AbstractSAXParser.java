@@ -117,7 +117,6 @@ public abstract class AbstractSAXParser extends AbstractXMLDocumentParser implem
         if (lexicalHandler_ != null) {
             try {
                 lexicalHandler_.startDTD(rootElement, publicId, systemId);
-                lexicalHandler_.endDTD();
             }
             catch (final SAXException e) {
                 throw new XNIException(e);
@@ -284,14 +283,17 @@ public abstract class AbstractSAXParser extends AbstractXMLDocumentParser implem
         return entityResolver_;
     }
 
+    private static final String ERROR_HANDLER_PROP = "http://apache.org/xml/properties/internal/error-handler";
+
     @Override
     public void setErrorHandler(final ErrorHandler errorHandler) {
-        parserConfiguration_.setErrorHandler(errorHandler != null ? new ErrorHandlerWrapper(errorHandler) : null);
+        parserConfiguration_.setProperty(ERROR_HANDLER_PROP,
+                errorHandler != null ? new ErrorHandlerWrapper(errorHandler) : null);
     }
 
     @Override
     public ErrorHandler getErrorHandler() {
-        final XMLErrorHandler handler = parserConfiguration_.getErrorHandler();
+        final Object handler = parserConfiguration_.getProperty(ERROR_HANDLER_PROP);
         return handler instanceof ErrorHandlerWrapper wrapper ? wrapper.getErrorHandler() : null;
     }
 

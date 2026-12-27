@@ -122,7 +122,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
 
     protected static final boolean DEBUG_CALLBACKS = false;
 
-    private static final int DEFAULT_BUFFER_SIZE = 2048;
+    private static final int DEFAULT_BUFFER_SIZE = 616;
 
     private static final String[] RECOGNIZED_FEATURES = {
         AUGMENTATIONS, REPORT_ERRORS,
@@ -264,9 +264,15 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
     private final XMLString fNameBuffer_ = new XMLString(32);
 
     private boolean fHasBomEncoding_;
+    private boolean fPreserveBeginLocation_;
+    private boolean fStripLeadingEntityNewline_;
+    private boolean fLastWasUnclosedCommentOrCdata_;
     private boolean fCanChangeEncoding_;
     private boolean fSeenDoctype_;
+    private boolean fReportedMissingEncoding_;
     private boolean fIsEndDocumentSent_;
+    private int fSvgDepth_;
+    private String fLastNumericRawRef_;
     private IncrementalEvaluation fActiveIncremental_;
 
     HTMLScanner(final HTMLConfiguration htmlConfiguration) {
@@ -311,6 +317,16 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
     }
 
     void setFragmentPlainText() {
+        fPlainTextScanner.setDecodeEntities(false);
+        setScanner(fPlainTextScanner);
+    }
+
+    void setSvgDepth(final int depth) {
+        fSvgDepth_ = depth;
+    }
+
+    void setFragmentRcData() {
+        fPlainTextScanner.setDecodeEntities(true);
         setScanner(fPlainTextScanner);
     }
 
@@ -325,7 +341,14 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         fScanner = fContentScanner;
         fScannerState = STATE_CONTENT;
         fIsEndDocumentSent_ = false;
+        fSvgDepth_ = 0;
+        fLastWasUnclosedCommentOrCdata_ = false;
+        fPreserveBeginLocation_ = false;
+        fStripLeadingEntityNewline_ = false;
         fSeenDoctype_ = false;
+        fReportedMissingEncoding_ = false;
+        fPreserveBeginLocation_ = false;
+        fLastWasUnclosedCommentOrCdata_ = false;
         fElementCount = 0;
         fElementDepth = 0;
         fCurrentEntity = new CurrentEntity(new IncrementalReader(""), fReaderBufferSize_,
@@ -500,7 +523,12 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         fElementCount = 0;
         fElementDepth = 0;
         fSeenDoctype_ = false;
+        fReportedMissingEncoding_ = false;
         fIsEndDocumentSent_ = false;
+        fSvgDepth_ = 0;
+        fLastWasUnclosedCommentOrCdata_ = false;
+        fPreserveBeginLocation_ = false;
+        fStripLeadingEntityNewline_ = false;
         fHasBomEncoding_ = false;
         fCanChangeEncoding_ = false;
         fByteStream = null;
@@ -573,7 +601,12 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         fHasBomEncoding_ = false;
         fCanChangeEncoding_ = false;
         fIsEndDocumentSent_ = false;
+        fSvgDepth_ = 0;
+        fLastWasUnclosedCommentOrCdata_ = false;
+        fPreserveBeginLocation_ = false;
+        fStripLeadingEntityNewline_ = false;
         fSeenDoctype_ = false;
+        fReportedMissingEncoding_ = false;
         fElementCount = 0;
         fElementDepth = 0;
         fScanner = fContentScanner;
@@ -587,6 +620,9 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                 fScannerState = STATE_CONTENT;
                 if (fDocumentHandler != null) {
                     fNamespaceContext_.reset();
+                    if (fCurrentEntity != null) {
+                        recordBeginLocation(fCurrentEntity);
+                    }
                     fDocumentHandler.startDocument(this, fIANAEncoding, fNamespaceContext_,
                             fAugmentations_ ? locationAugs(fCurrentEntity) : null);
                 }
@@ -630,7 +666,11 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                     fDocumentHandler.doctypeDecl("HTML", fDoctypePubid, fDoctypeSysid,
                             fAugmentations_ ? synthesizedAugs() : null);
                 }
-                fDocumentHandler.endDocument(fAugmentations_ ? synthesizedAugs() : null);
+                if (fCurrentEntity != null && !fLastWasUnclosedCommentOrCdata_) {
+                    recordBeginLocation(fCurrentEntity);
+                }
+                fDocumentHandler.endDocument(fAugmentations_
+                        ? (fCurrentEntity != null ? locationAugs(fCurrentEntity) : synthesizedAugs()) : null);
             }
         }
     }
@@ -707,6 +747,12 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         };
     }
 
+    private Augmentations locationAugs(final int bl, final int bc, final int bo,
+            final int el, final int ec, final int eo) {
+        fLocationItem_.setValues(bl, bc, bo, el, ec, eo);
+        return fLocationItem_;
+    }
+
     protected final Augmentations locationAugs(final CurrentEntity entity) {
         final int endLine = entity != null ? entity.getLineNumber() : -1;
         final int endCol = entity != null ? entity.getColumnNumber() : -1;
@@ -753,7 +799,10 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
     protected int scanDoctype() throws IOException {
         final CurrentEntity entity = fCurrentEntity;
         entity.skipSpaces();
-        final String root = scanName(true, NAMES_NO_CHANGE);
+        String root = scanName(true, NAMES_NO_CHANGE);
+        if (root != null && root.startsWith("[")) {
+            root = null;
+        }
         if (root == null && fReportErrors_ && fErrorReporter != null) {
             fErrorReporter.reportError("HTML1014", null);
         }
@@ -767,8 +816,20 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             entity.skipSpaces();
             final int ch = entity.load(0);
             if (ch == '"' || ch == '\'') {
-                scanLiteral();
+                final int lit = scanLiteral();
                 sysid = fStringBuffer.toString();
+                if (lit == -2) {
+                    fSeenDoctype_ = true;
+                    if (fOverrideDoctype_) {
+                        pubid = fDoctypePubid;
+                        sysid = fDoctypeSysid;
+                    }
+                    if (fDocumentHandler != null) {
+                        fDocumentHandler.doctypeDecl(root, pubid, sysid,
+                                fAugmentations_ ? locationAugs(entity) : null);
+                    }
+                    return '>';
+                }
             }
         }
         else if (entity.skip("SYSTEM")) {
@@ -776,11 +837,21 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             scanLiteral();
             sysid = fStringBuffer.toString();
         }
-        // Consume until '>'
+        // Consume until '>', maintaining line/column tracking across multiline DOCTYPEs.
         while (true) {
             final int c = entity.read();
             if (c == -1 || c == '>') {
                 break;
+            }
+            if (c == '\r') {
+                final int next = entity.read();
+                if (next != '\n' && next != -1) {
+                    entity.rewind();
+                }
+                entity.incLine();
+            }
+            else if (c == '\n') {
+                entity.incLine();
             }
         }
         fSeenDoctype_ = true;
@@ -819,12 +890,15 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                     entity.rewind();
                 }
                 entity.incLine();
-                fStringBuffer.append('\n');
+                fStringBuffer.append(' ');
+                return -2;
+            }
+            else if (c == '\n') {
+                entity.incLine();
+                fStringBuffer.append(' ');
+                return -2;
             }
             else {
-                if (c == '\n') {
-                    entity.incLine();
-                }
                 fStringBuffer.append((char) c);
             }
         }
@@ -856,7 +930,8 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                     break;
                 }
             }
-            else if (c == '=' || c == '>' || c == '/' || (c < 128 && (ASCII_CLASS[c] & WS_BIT) != 0)) {
+            else if ((c == '=' && pos > start) || c == '>' || c == '/'
+                    || (c < 128 && (ASCII_CLASS[c] & WS_BIT) != 0)) {
                 break;
             }
             if (c == 0) {
@@ -870,6 +945,10 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             else if (c >= 'a' && c <= 'z') {
                 hasLower = true;
                 hash = 31 * hash + c;
+            }
+            else if (c >= 128) {
+                hasNull = true;
+                break;
             }
             else {
                 hash = 31 * hash + c;
@@ -889,26 +968,32 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
 
         // Slow path: crosses buffer boundary or contains NUL.
         final XMLString nameBuf = fNameBuffer_.clear();
-        if (count > 0) {
-            nameBuf.append(buf, start, count);
-            entity.consumeTo(pos);
-        }
-        while (true) {
-            final int c = entity.read();
-            if (c == -1) {
-                break;
+        entity.setMark(start);
+        try {
+            if (count > 0) {
+                nameBuf.append(buf, start, count);
+                entity.consumeTo(pos);
             }
-            if (isTagName) {
-                if (isEndTagNameTerminator(c)) {
+            while (true) {
+                final int c = entity.read();
+                if (c == -1) {
+                    break;
+                }
+                if (isTagName) {
+                    if (isEndTagNameTerminator(c)) {
+                        entity.rewind();
+                        break;
+                    }
+                }
+                else if (c == '=' || c == '>' || c == '/' || isHtmlWhitespace(c)) {
                     entity.rewind();
                     break;
                 }
+                nameBuf.append(c == 0 ? '\uFFFD' : (char) c);
             }
-            else if (c == '=' || c == '>' || c == '/' || isHtmlWhitespace(c)) {
-                entity.rewind();
-                break;
-            }
-            nameBuf.append(c == 0 ? '\uFFFD' : (char) c);
+        }
+        finally {
+            entity.clearMark();
         }
         if (nameBuf.length() == 0) {
             return null;
@@ -923,6 +1008,17 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
     protected void scanEntityRef(final XMLString str, final XMLString content, final boolean isAttribute)
             throws IOException {
         final CurrentEntity entity = fCurrentEntity;
+        entity.setMark();
+        try {
+            scanEntityRefMarked(entity, str, content, isAttribute);
+        }
+        finally {
+            entity.clearMark();
+        }
+    }
+
+    private void scanEntityRefMarked(final CurrentEntity entity, final XMLString str,
+            final XMLString content, final boolean isAttribute) throws IOException {
         str.clearAndAppend('&');
         final int next = entity.read();
         if (next == -1) {
@@ -945,6 +1041,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             }
             final String match = num.getMatch();
             final int rewind = num.getRewindCount();
+            fLastNumericRawRef_ = isAttribute && match != null ? str.toString() : null;
             if (rewind > 0) {
                 entity.rewind(rewind);
                 str.shortenBy(rewind);
@@ -956,7 +1053,10 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                 if (fReportErrors_ && fErrorReporter != null) {
                     fErrorReporter.reportError("HTML1005", new Object[] {str.toString()});
                 }
-                content.append(str);
+                if (str.length() > 1) {
+                    entity.rewind(str.length() - 1);
+                }
+                content.append('&');
             }
             return;
         }
@@ -980,6 +1080,10 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             }
             final HTMLNamedEntitiesParser.State nextState = named.lookup(c, state);
             if (nextState == null) {
+                if (isAttribute && lastMatch != null && !lastMatch.endsWithSemicolon_
+                        && lastMatchLen == consumed) {
+                    fLastNumericRawRef_ = str.toString() + (char) c;
+                }
                 entity.rewind();
                 break;
             }
@@ -993,6 +1097,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         }
         if (lastMatch != null) {
             final int extra = consumed - lastMatchLen;
+            final String rawNamed = isAttribute && extra > 0 ? str.toString() : null;
             if (extra > 0) {
                 entity.rewind(extra);
                 str.shortenBy(extra);
@@ -1000,8 +1105,12 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             if (!lastMatch.endsWithSemicolon_ && isAttribute) {
                 final int peek = entity.load(0);
                 if (peek != -1 && (peek == '=' || isAsciiAlnum(peek))) {
+                    fLastNumericRawRef_ = null;
                     content.append(str);
                     return;
+                }
+                if (rawNamed != null) {
+                    fLastNumericRawRef_ = rawNamed;
                 }
             }
             content.append(lastMatch.resolvedValue_);
@@ -1010,7 +1119,11 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             if (fReportErrors_ && fErrorReporter != null) {
                 fErrorReporter.reportError("HTML1006", new Object[] {str.toString()});
             }
-            content.append(str);
+            if (consumed > 0) {
+                entity.rewind(consumed);
+            }
+            str.clearAndAppend('&');
+            content.append('&');
         }
     }
 
@@ -1153,52 +1266,82 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         }
     }
 
-    private void trySwitchEncoding(final String declared) throws IOException {
+    private boolean trySwitchEncoding(final String declared) throws IOException {
         if (!fCanChangeEncoding_ || fHasBomEncoding_ || fByteStream == null || declared == null) {
-            return;
+            return false;
         }
         final String trimmed = declared.trim();
         if (trimmed.isEmpty()) {
-            return;
+            return false;
         }
         final String javaEnc = fEncodingTranslator.encodingNameFromLabel(trimmed);
-        if (javaEnc == null || !Charset.isSupported(javaEnc)) {
+        if (javaEnc == null || (!StandardEncodingTranslator.REPLACEMENT.equalsIgnoreCase(javaEnc)
+                && !Charset.isSupported(javaEnc))) {
             if (fReportErrors_ && fErrorReporter != null) {
                 fErrorReporter.reportWarning("HTML1010", new Object[] {trimmed});
             }
-            return;
+            return false;
         }
         if (javaEnc.equalsIgnoreCase(fJavaEncoding)) {
-            return;
+            return false;
         }
         if (!fByteStream.canPlayback()) {
             if (fReportErrors_ && fErrorReporter != null) {
                 fErrorReporter.reportWarning("HTML1018",
                         new Object[] {trimmed, Integer.toString(fMaxPlaybackBytes_)});
             }
-            return;
+            return false;
         }
-        if (!isEncodingCompatible(fJavaEncoding, javaEnc)) {
+        final boolean isReplacement = StandardEncodingTranslator.REPLACEMENT.equalsIgnoreCase(javaEnc);
+        if (!isReplacement && !isEncodingCompatible(fJavaEncoding, javaEnc)) {
             if (fReportErrors_ && fErrorReporter != null) {
                 fErrorReporter.reportWarning("HTML1015", new Object[] {trimmed, fIANAEncoding});
             }
-            return;
+            return false;
         }
         fIANAEncoding = javaEnc.toLowerCase(Locale.ROOT);
         fJavaEncoding = javaEnc;
         fCanChangeEncoding_ = false;
+
+        final int consumedChars = fCurrentEntity.getCharacterOffset();
+        final boolean hasUnreadData = fCurrentEntity.offset_ < fCurrentEntity.length_;
         fByteStream.playback();
-        fCurrentEntity.setStream(createReader(fByteStream, javaEnc), fIANAEncoding);
+        skipExactBytes(fByteStream, consumedChars);
+        if (isReplacement) {
+            final boolean hasMore = hasUnreadData || fByteStream.read() != -1;
+            fByteStream.clear();
+            fCurrentEntity.switchStreamInPlace(new StringReader(hasMore ? "\uFFFD" : ""), fIANAEncoding);
+            return false;
+        }
+        // Keep unread bytes from fByteStream in pushback_ via clear() while swapping to the new decoder.
+        fByteStream.clear();
+        fCurrentEntity.switchStreamInPlace(createReader(fByteStream, javaEnc), fIANAEncoding);
+        return false;
     }
 
-    private void checkMetaEncoding(final XMLAttributes attrs) throws IOException {
+    private static void skipExactBytes(final InputStream stream, final int count) throws IOException {
+        int remaining = count;
+        while (remaining > 0) {
+            final long skipped = stream.skip(remaining);
+            if (skipped > 0) {
+                remaining -= (int) skipped;
+            }
+            else if (stream.read() == -1) {
+                return;
+            }
+            else {
+                remaining--;
+            }
+        }
+    }
+
+    private boolean checkMetaEncoding(final XMLAttributes attrs) throws IOException {
         if (!fCanChangeEncoding_ || fHasBomEncoding_ || fByteStream == null) {
-            return;
+            return false;
         }
         final String charset = getValue(attrs, "charset");
         if (charset != null) {
-            trySwitchEncoding(charset);
-            return;
+            return trySwitchEncoding(charset);
         }
         final String httpEquiv = getValue(attrs, "http-equiv");
         if (httpEquiv != null && "content-type".equalsIgnoreCase(httpEquiv)) {
@@ -1206,10 +1349,11 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             if (content != null) {
                 final String extracted = extractCharset(content);
                 if (extracted != null) {
-                    trySwitchEncoding(extracted);
+                    return trySwitchEncoding(extracted);
                 }
             }
         }
+        return false;
     }
 
     private static String extractCharset(final String contentType) {
@@ -1394,6 +1538,26 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         return fallback;
     }
 
+    private static boolean skipSingleLeadingNewline(final CurrentEntity entity) throws IOException {
+        final int c = entity.read();
+        if (c == '\r') {
+            final int n = entity.read();
+            if (n != '\n' && n != -1) {
+                entity.rewind();
+            }
+            entity.incLine();
+            return true;
+        }
+        else if (c == '\n') {
+            entity.incLine();
+            return true;
+        }
+        else if (c != -1) {
+            entity.rewind();
+        }
+        return false;
+    }
+
     private boolean isSpecialElement(final String lowerName) {
         return switch (lowerName) {
             case "title", "textarea", "style", "xmp", "iframe", "noembed", "noframes" -> true;
@@ -1433,6 +1597,11 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                 if (entity.offset_ == entity.length_ && entity.load(0) == -1) {
                     return DONE;
                 }
+                if (fReportErrors_ && !fReportedMissingEncoding_ && !fHasBomEncoding_
+                        && fErrorReporter != null) {
+                    fReportedMissingEncoding_ = true;
+                    fErrorReporter.reportWarning("HTML1000", null);
+                }
                 if (fInsertDoctype_ && !fSeenDoctype_) {
                     fSeenDoctype_ = true;
                     if (fDocumentHandler != null) {
@@ -1440,12 +1609,18 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                                 fAugmentations_ ? synthesizedAugs() : null);
                     }
                 }
-                recordBeginLocation(entity);
+                if (fPreserveBeginLocation_) {
+                    fPreserveBeginLocation_ = false;
+                }
+                else {
+                    recordBeginLocation(entity);
+                }
                 final int c = entity.read();
                 if (c == -1) {
                     return DONE;
                 }
                 if (c == '<') {
+                    fStripLeadingEntityNewline_ = false;
                     final int next = entity.read();
                     if (next == -1) {
                         fStringBuffer.clearAndAppend('<');
@@ -1465,12 +1640,25 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                             if (n3 == '-') {
                                 scanComment();
                             }
-                            else {
-                                if (n3 != -1) {
-                                    entity.rewind();
+                            else if (n3 == '>') {
+                                fScanComment.clear();
+                                if (fDocumentHandler != null) {
+                                    fDocumentHandler.comment(fScanComment,
+                                            fAugmentations_ ? locationAugs(entity) : null);
                                 }
-                                entity.rewind();
-                                scanBogusComment(entity);
+                            }
+                            else {
+                                if (n3 == '!') {
+                                    entity.rewind();
+                                    entity.rewind();
+                                    scanBogusComment(entity);
+                                }
+                                else {
+                                    if (n3 == '\r' || n3 == '\n') {
+                                        entity.rewind();
+                                    }
+                                    skipDeclaration(entity);
+                                }
                             }
                         }
                         else if (n2 == '[') {
@@ -1478,7 +1666,28 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                                 scanCDATA();
                             }
                             else {
-                                scanBogusComment(entity);
+                                while (true) {
+                                    final int ch = entity.read();
+                                    if (ch == -1) {
+                                        break;
+                                    }
+                                    if (ch == '>') {
+                                        if (entity.load(0) == '>') {
+                                            entity.read();
+                                        }
+                                        break;
+                                    }
+                                    if (ch == '\r') {
+                                        final int n = entity.read();
+                                        if (n != '\n' && n != -1) {
+                                            entity.rewind();
+                                        }
+                                        entity.incLine();
+                                    }
+                                    else if (ch == '\n') {
+                                        entity.incLine();
+                                    }
+                                }
                             }
                         }
                         else if (n2 == 'D' || n2 == 'd') {
@@ -1487,7 +1696,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                                 scanDoctype();
                             }
                             else {
-                                scanBogusComment(entity);
+                                skipDeclaration(entity);
                             }
                         }
                         else if (n2 == -1) {
@@ -1505,8 +1714,10 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                             }
                         }
                         else {
-                            entity.rewind();
-                            scanBogusComment(entity);
+                            if (n2 == '\r' || n2 == '\n') {
+                                entity.rewind();
+                            }
+                            skipDeclaration(entity);
                         }
                     }
                     else if (next == '?') {
@@ -1522,11 +1733,14 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                     }
                     else {
                         if (fReportErrors_ && fErrorReporter != null) {
-                            fErrorReporter.reportWarning("HTML1003", null);
+                            fErrorReporter.reportError("HTML1009", null);
                         }
                         fStringBuffer.clearAndAppend('<');
                         entity.rewind();
-                        emitCharacters(entity);
+                        if (fDocumentHandler != null) {
+                            fDocumentHandler.characters(fStringBuffer, null);
+                        }
+                        fStringBuffer.clear();
                     }
                 }
                 else {
@@ -1545,10 +1759,44 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
 
         private void emitCharacters(final CurrentEntity entity) {
             if (fStringBuffer.length() > 0 && fDocumentHandler != null) {
-                if (!isHtmlWhitespace(fStringBuffer)) {
-                    stopPlaybackRecording();
+                if (fStripLeadingEntityNewline_) {
+                    fStripLeadingEntityNewline_ = false;
+                    if (fStringBuffer.charAt(0) == '\n') {
+                        final char[] rest = fStringBuffer.getChars();
+                        fStringBuffer.clear().append(rest, 1, rest.length - 1);
+                    }
                 }
-                fDocumentHandler.characters(fStringBuffer, fAugmentations_ ? locationAugs(entity) : null);
+                if (fStringBuffer.length() > 0) {
+                    if (!isHtmlWhitespace(fStringBuffer)) {
+                        stopPlaybackRecording();
+                    }
+                    fDocumentHandler.characters(fStringBuffer, fAugmentations_ ? locationAugs(entity) : null);
+                }
+            }
+            fPreserveBeginLocation_ = false;
+            fStripLeadingEntityNewline_ = false;
+        }
+
+        private void skipDeclaration(final CurrentEntity entity) throws IOException {
+            while (true) {
+                final int c = entity.read();
+                if (c == -1) {
+                    fLastWasUnclosedCommentOrCdata_ = true;
+                    break;
+                }
+                if (c == '>') {
+                    break;
+                }
+                if (c == '\r') {
+                    final int n = entity.read();
+                    if (n != '\n' && n != -1) {
+                        entity.rewind();
+                    }
+                    entity.incLine();
+                }
+                else if (c == '\n') {
+                    entity.incLine();
+                }
             }
         }
 
@@ -1556,7 +1804,14 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             fScanComment.clear();
             while (true) {
                 final int c = entity.read();
-                if (c == -1 || c == '>') {
+                if (c == -1) {
+                    if (fReportErrors_ && fErrorReporter != null) {
+                        fErrorReporter.reportError("HTML1007", null);
+                    }
+                    fLastWasUnclosedCommentOrCdata_ = true;
+                    break;
+                }
+                if (c == '>') {
                     break;
                 }
                 if (c == '\r') {
@@ -1615,7 +1870,45 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                     continue;
                 }
                 if (special == '&') {
+                    if (out.length() > 0 && fDocumentHandler != null) {
+                        final int entLine = entity.getLineNumber();
+                        final int entCol = entity.getColumnNumber();
+                        final int entOff = entity.getCharacterOffset() - 1;
+                        final Augmentations preAugs = fAugmentations_
+                                ? locationAugs(fBeginLineNumber, fBeginColumnNumber,
+                                        fBeginCharacterOffset, entLine, entCol - 1, entOff) : null;
+                        if (!isHtmlWhitespace(out)) {
+                            stopPlaybackRecording();
+                        }
+                        fDocumentHandler.characters(out, preAugs);
+                        out.clear();
+                        fBeginLineNumber = entLine;
+                        fBeginColumnNumber = entCol - 1;
+                        fBeginCharacterOffset = entOff;
+                    }
+                    else if (out.length() == 0 && fAugmentations_) {
+                        fBeginLineNumber = entity.getLineNumber();
+                        fBeginColumnNumber = entity.getColumnNumber() - 1;
+                        fBeginCharacterOffset = entity.getCharacterOffset() - 1;
+                    }
                     scanEntityRef(fStringBufferEntityRef, out, false);
+                    if (fStripLeadingEntityNewline_) {
+                        fStripLeadingEntityNewline_ = false;
+                        if (out.length() > 0 && out.charAt(0) == '\n') {
+                            final char[] rest = out.getChars();
+                            out.clear().append(rest, 1, rest.length - 1);
+                            fPreserveBeginLocation_ = false;
+                            recordBeginLocation(entity);
+                        }
+                    }
+                    if (out.length() > 0 && fDocumentHandler != null) {
+                        if (!isHtmlWhitespace(out)) {
+                            stopPlaybackRecording();
+                        }
+                        fDocumentHandler.characters(out, fAugmentations_ ? locationAugs(entity) : null);
+                        out.clear();
+                        recordBeginLocation(entity);
+                    }
                 }
                 else if (special == '\r') {
                     final int next = entity.read();
@@ -1636,7 +1929,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         protected int scanCDATA() throws IOException {
             final CurrentEntity entity = fCurrentEntity;
             final XMLString out = fScanComment.clear();
-            scanCDataContent(out);
+            final int closed = scanCDataContent(out);
             if (fDocumentHandler != null) {
                 if (fCDATASections_) {
                     final Augmentations augs = fAugmentations_ ? locationAugs(entity) : null;
@@ -1647,6 +1940,12 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                 else {
                     final XMLString commentBuf = fStringBuffer.clear();
                     commentBuf.append("[CDATA[").append(out);
+                    if (closed == 2) {
+                        commentBuf.append("]]");
+                    }
+                    else if (closed == -1) {
+                        fLastWasUnclosedCommentOrCdata_ = true;
+                    }
                     fDocumentHandler.comment(commentBuf, fAugmentations_ ? locationAugs(entity) : null);
                 }
             }
@@ -1675,13 +1974,13 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                         while (brackets-- > 0) {
                             out.append(']');
                         }
-                        return '>';
+                        return 2;
                     }
                     if (fCDATAEarlyClosing_) {
                         while (brackets-- > 0) {
                             out.append(']');
                         }
-                        return '>';
+                        return 1;
                     }
                 }
                 while (brackets > 0) {
@@ -1717,10 +2016,42 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
 
         protected int scanCommentContent(final XMLString out) throws IOException {
             final CurrentEntity entity = fCurrentEntity;
+            // Handle HTML5 abrupt closing of empty comments: <!--> and <!--->
+            final int first = entity.read();
+            if (first == -1) {
+                if (fReportErrors_ && fErrorReporter != null) {
+                    fErrorReporter.reportError("HTML1007", null);
+                }
+                fLastWasUnclosedCommentOrCdata_ = true;
+                return -1;
+            }
+            if (first == '>') {
+                return '>';
+            }
+            if (first == '-') {
+                final int second = entity.read();
+                if (second == -1) {
+                    out.append('-');
+                    if (fReportErrors_ && fErrorReporter != null) {
+                        fErrorReporter.reportError("HTML1007", null);
+                    }
+                    fLastWasUnclosedCommentOrCdata_ = true;
+                    return -1;
+                }
+                if (second == '>') {
+                    return '>';
+                }
+                entity.rewind();
+            }
+            entity.rewind();
             int dashes = 0;
             while (true) {
                 final int c = entity.read();
                 if (c == -1) {
+                    if (fReportErrors_ && fErrorReporter != null) {
+                        fErrorReporter.reportError("HTML1007", null);
+                    }
+                    fLastWasUnclosedCommentOrCdata_ = true;
                     return -1;
                 }
                 if (c == '-') {
@@ -1733,6 +2064,28 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                         out.append('-');
                     }
                     return '>';
+                }
+                if (c == '!' && dashes >= 2) {
+                    final int next = entity.read();
+                    if (next == '>') {
+                        dashes -= 2;
+                        while (dashes-- > 0) {
+                            out.append('-');
+                        }
+                        return '>';
+                    }
+                    if (next == -1) {
+                        dashes -= 2;
+                        while (dashes-- > 0) {
+                            out.append('-');
+                        }
+                        if (fReportErrors_ && fErrorReporter != null) {
+                            fErrorReporter.reportError("HTML1007", null);
+                        }
+                        fLastWasUnclosedCommentOrCdata_ = true;
+                        return -1;
+                    }
+                    entity.rewind();
                 }
                 while (dashes > 0) {
                     out.append('-');
@@ -1757,14 +2110,59 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
 
         protected int scanPI() throws IOException {
             final CurrentEntity entity = fCurrentEntity;
-            final String target = scanName(true, NAMES_NO_CHANGE);
+            final XMLString targetBuf = fNameBuffer_.clear();
+            final int first = entity.read();
+            if (first != -1) {
+                if (first != '\uFFFD' && XMLChar.isNameStart(first)) {
+                    targetBuf.append((char) first);
+                    while (true) {
+                        final int ch = entity.read();
+                        if (ch == -1 || !XMLChar.isName(ch)) {
+                            if (ch != -1) {
+                                entity.rewind();
+                            }
+                            break;
+                        }
+                        targetBuf.append((char) ch);
+                    }
+                }
+                else {
+                    entity.rewind();
+                }
+            }
+            final String target = targetBuf.length() > 0 ? targetBuf.toString() : null;
             if (target == null || target.isEmpty()) {
-                scanBogusComment(entity);
+                boolean closed = false;
+                while (true) {
+                    final int ch = entity.read();
+                    if (ch == -1) {
+                        break;
+                    }
+                    if (ch == '>') {
+                        closed = true;
+                        break;
+                    }
+                    if (ch == '\r') {
+                        final int n = entity.read();
+                        if (n != '\n' && n != -1) {
+                            entity.rewind();
+                        }
+                        entity.incLine();
+                    }
+                    else if (ch == '\n') {
+                        entity.incLine();
+                    }
+                }
+                if (closed && fDocumentHandler != null) {
+                    fDocumentHandler.xmlDecl(null, null, null,
+                            fAugmentations_ ? locationAugs(entity) : null);
+                }
                 return 0;
             }
             entity.skipSpaces();
             final XMLString data = fScanComment.clear();
             boolean closed = false;
+            boolean closedWithQuestion = false;
             while (true) {
                 final int c = entity.read();
                 if (c == -1) {
@@ -1774,6 +2172,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                     final int n = entity.read();
                     if (n == '>') {
                         closed = true;
+                        closedWithQuestion = true;
                         break;
                     }
                     if (n != -1) {
@@ -1802,6 +2201,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                 }
             }
             if (!closed) {
+                fLastWasUnclosedCommentOrCdata_ = true;
                 return 0;
             }
             if ("xml".equalsIgnoreCase(target)) {
@@ -1816,9 +2216,22 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                 }
                 return 0;
             }
+            final boolean piEndsWithSlash = data.length() > 0 && data.unsafeCharAt(data.length() - 1) == '/';
+            if (!closedWithQuestion && ("doctype".equalsIgnoreCase(target) || !piEndsWithSlash)) {
+                final XMLString comment = fStringBuffer.clear();
+                comment.append(data);
+                comment.append(target);
+                if (fDocumentHandler != null) {
+                    fDocumentHandler.comment(comment, fAugmentations_ ? locationAugs(entity) : null);
+                }
+                return 0;
+            }
             // Skip invalid PI targets containing XML-disallowed characters (e.g. "<?a/>").
             if (!isValidPiTarget(target)) {
                 return 0;
+            }
+            if (!closedWithQuestion && data.length() > 0 && data.unsafeCharAt(data.length() - 1) == '/') {
+                data.shortenBy(1);
             }
             if (fDocumentHandler != null) {
                 fDocumentHandler.processingInstruction(target, data,
@@ -1898,13 +2311,27 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                 // Any non-slash attribute resets a stray self-closing flag.
                 selfClosing = false;
                 entity.rewind();
-                scanAttribute(fAttributes_, empty);
+                final int attrLine = entity.getLineNumber();
+                final int attrCol = entity.getColumnNumber();
+                final int attrOff = entity.getCharacterOffset();
+                if (scanAttribute(fAttributes_, empty) == -1) {
+                    if (entity.read() == -1) {
+                        fBeginLineNumber = attrLine;
+                        fBeginColumnNumber = attrCol;
+                        fBeginCharacterOffset = attrOff;
+                        fLastWasUnclosedCommentOrCdata_ = true;
+                        return -1;
+                    }
+                }
+                else if (fLastWasUnclosedCommentOrCdata_) {
+                    fBeginLineNumber = attrLine;
+                    fBeginColumnNumber = attrCol;
+                    fBeginCharacterOffset = attrOff;
+                    return -1;
+                }
             }
 
-            if ("meta".equals(lower)) {
-                checkMetaEncoding(fAttributes_);
-            }
-            else if ("body".equals(lower)) {
+            if ("body".equals(lower)) {
                 stopPlaybackRecording();
             }
 
@@ -1916,7 +2343,9 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                 honorSlash = selfClosing && fAllowSelfclosingScript_;
             }
             else {
-                honorSlash = selfClosing && fAllowSelfclosingTags_;
+                final HTMLElements.Element scannedElem = htmlConfiguration_.getHtmlElements().getElement(lower);
+                honorSlash = scannedElem.isEmpty() || (selfClosing && (fAllowSelfclosingTags_
+                        || scannedElem.code == HTMLElements.UNKNOWN));
             }
             empty[0] = honorSlash;
 
@@ -1932,15 +2361,48 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                 }
             }
 
+            if ("meta".equals(lower)) {
+                checkMetaEncoding(fAttributes_);
+            }
+
             if (!honorSlash) {
-                if ("script".equals(lower)) {
+                if ("svg".equals(lower)) {
+                    fSvgDepth_++;
+                }
+                else if ("foreignobject".equals(lower)) {
+                    fSvgDepth_ = 0;
+                }
+                else if ("script".equals(lower)) {
                     setScanner(fScriptScanner);
                 }
-                else if ("plaintext".equals(lower)) {
+                else if ("plaintext".equals(lower) && fSvgDepth_ == 0) {
+                    fPlainTextScanner.setDecodeEntities(false);
                     setScanner(fPlainTextScanner);
                 }
-                else if (isSpecialElement(lower)) {
+                else if (isSpecialElement(lower) && fSvgDepth_ == 0) {
+                    if ("textarea".equals(lower)) {
+                        recordBeginLocation(entity);
+                        if (skipSingleLeadingNewline(entity)) {
+                            fPreserveBeginLocation_ = true;
+                        }
+                        else if (entity.load(0) == '&') {
+                            fPreserveBeginLocation_ = true;
+                            fStripLeadingEntityNewline_ = true;
+                        }
+                    }
                     setScanner(fSpecialScanner.setElementName(rawname, lower));
+                }
+                else if ("pre".equals(lower) || "listing".equals(lower)) {
+                    recordBeginLocation(entity);
+                    if (skipSingleLeadingNewline(entity)) {
+                        final int peek = entity.load(0);
+                        fPreserveBeginLocation_ = peek != '<' && peek != -1;
+                    }
+                    else {
+                        final int peek = entity.load(0);
+                        fPreserveBeginLocation_ = peek != '<' && peek != -1;
+                        fStripLeadingEntityNewline_ = peek == '&';
+                    }
                 }
             }
             return 0;
@@ -1950,7 +2412,15 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             final CurrentEntity entity = fCurrentEntity;
             final String attrName = scanName(false, fNamesAttrs);
             if (attrName == null) {
+                if (fReportErrors_ && fErrorReporter != null) {
+                    fErrorReporter.reportError("HTML1016", null);
+                    fErrorReporter.reportError("HTML1011", null);
+                }
                 return -1;
+            }
+            if (fReportErrors_ && fErrorReporter != null && attrName.indexOf('<') >= 0) {
+                fErrorReporter.reportError("HTML1016", null);
+                fErrorReporter.reportError("HTML1011", null);
             }
             entity.skipSpaces();
             String value = "";
@@ -1962,13 +2432,21 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                 fStringBuffer.clear();
                 fStringBufferPlainAttribValue.clear();
                 if (quote == '"' || quote == '\'') {
-                    scanAttributeQuotedValue(quote, entity, fStringBuffer,
-                            fPlainAttributeValues_ ? fStringBufferPlainAttribValue : null, fNormalizeAttributes_);
+                    if (scanAttributeQuotedValue(quote, entity, fStringBuffer,
+                            fPlainAttributeValues_ ? fStringBufferPlainAttribValue : null,
+                            fNormalizeAttributes_) == -1) {
+                        fLastWasUnclosedCommentOrCdata_ = true;
+                    }
                 }
                 else if (quote != -1) {
                     entity.rewind();
-                    scanAttributeUnquotedValue(entity, fStringBuffer,
-                            fPlainAttributeValues_ ? fStringBufferPlainAttribValue : null);
+                    if (scanAttributeUnquotedValue(entity, fStringBuffer,
+                            fPlainAttributeValues_ ? fStringBufferPlainAttribValue : null) == -1) {
+                        fLastWasUnclosedCommentOrCdata_ = true;
+                    }
+                }
+                else {
+                    fLastWasUnclosedCommentOrCdata_ = true;
                 }
                 value = fStringBuffer.toString();
                 if (fPlainAttributeValues_) {
@@ -1978,11 +2456,18 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             else if (eq != -1) {
                 entity.rewind();
             }
+            else {
+                fLastWasUnclosedCommentOrCdata_ = true;
+            }
 
+            if (fReportErrors_ && fErrorReporter != null && fAttributes_.getLength() > 0
+                    && "<".equals(fAttributes_.getQName(fAttributes_.getLength() - 1))) {
+                fErrorReporter.reportError("HTML1013", new Object[] {attrName});
+            }
             // First attribute wins on duplicate names (HTML5 rule).
             if (!fSeenAttrs_.add(attrName)) {
                 if (fReportErrors_ && fErrorReporter != null) {
-                    fErrorReporter.reportWarning("HTML1017", new Object[] {attrName});
+                    fErrorReporter.reportError("HTML1017", new Object[] {attrName});
                 }
                 return 0;
             }
@@ -2034,9 +2519,16 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                     }
                 }
                 else if (c == '&') {
+                    fLastNumericRawRef_ = null;
                     scanEntityRef(fStringBufferEntityRef, out, true);
                     if (plainOut != null) {
-                        plainOut.append(fStringBufferEntityRef);
+                        if (fLastNumericRawRef_ != null) {
+                            plainOut.append(fLastNumericRawRef_);
+                            fLastNumericRawRef_ = null;
+                        }
+                        else {
+                            plainOut.append(fStringBufferEntityRef);
+                        }
                     }
                 }
             }
@@ -2083,9 +2575,16 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                     }
                 }
                 else if (c == '&') {
+                    fLastNumericRawRef_ = null;
                     scanEntityRef(fStringBufferEntityRef, out, true);
                     if (plainOut != null) {
-                        plainOut.append(fStringBufferEntityRef);
+                        if (fLastNumericRawRef_ != null) {
+                            plainOut.append(fLastNumericRawRef_);
+                            fLastNumericRawRef_ = null;
+                        }
+                        else {
+                            plainOut.append(fStringBufferEntityRef);
+                        }
                     }
                 }
                 else if (c == '\r') {
@@ -2094,14 +2593,28 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                         entity.rewind();
                     }
                     entity.incLine();
-                    out.append(normalize ? ' ' : '\n');
+                    if (normalize) {
+                        if (out.length() > 0 && out.unsafeCharAt(out.length() - 1) != ' ') {
+                            out.append(' ');
+                        }
+                    }
+                    else {
+                        out.append('\n');
+                    }
                     if (plainOut != null) {
                         plainOut.append('\n');
                     }
                 }
                 else if (c == '\n') {
                     entity.incLine();
-                    out.append(normalize ? ' ' : '\n');
+                    if (normalize) {
+                        if (out.length() > 0 && out.unsafeCharAt(out.length() - 1) != ' ') {
+                            out.append(' ');
+                        }
+                    }
+                    else {
+                        out.append('\n');
+                    }
                     if (plainOut != null) {
                         plainOut.append('\n');
                     }
@@ -2119,6 +2632,14 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
 
         protected void scanEndElement() throws IOException {
             final CurrentEntity entity = fCurrentEntity;
+            final int first = entity.load(0);
+            if (first != -1 && first != '>' && !isAsciiLetter(first)) {
+                if (fReportErrors_ && fErrorReporter != null) {
+                    fErrorReporter.reportError("HTML1012", null);
+                }
+                skipEndTagRest();
+                return;
+            }
             final String rawname = scanTagName();
             if (rawname == null) {
                 final int next = entity.read();
@@ -2132,6 +2653,9 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                 return;
             }
             skipEndTagRest();
+            if (fSvgDepth_ > 0 && "svg".equalsIgnoreCase(rawname)) {
+                fSvgDepth_--;
+            }
             fQName_.setValues(null, rawname, rawname, null);
             if (fDocumentHandler != null) {
                 fDocumentHandler.endElement(fQName_, fAugmentations_ ? locationAugs(entity) : null);
@@ -2186,6 +2710,10 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             final CurrentEntity entity = fCurrentEntity;
             final String target = lowerName_;
             final int targetLen = target.length();
+            if (!fPreserveBeginLocation_) {
+                recordBeginLocation(entity);
+            }
+            fPreserveBeginLocation_ = false;
             while (true) {
                 if (entity.offset_ == entity.length_ && entity.load(0) == -1) {
                     return;
@@ -2207,6 +2735,75 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                     continue;
                 }
                 final char c = buf[pos];
+                if (c == '<') {
+                    final int ltLine = entity.getLineNumber();
+                    final int ltCol = entity.getColumnNumber();
+                    final int ltOff = entity.getCharacterOffset();
+                    entity.consumeTo(pos + 1);
+                    final int slash = entity.read();
+                    if (slash == '/') {
+                        if (matchEndTag(entity, target, targetLen)) {
+                            if (out.length() > 0 && fDocumentHandler != null) {
+                                if ("style".equals(target)) {
+                                    if (fStyleStripCommentDelims_) {
+                                        out.trimToContent("<!--", "-->");
+                                    }
+                                    if (fStyleStripCDATADelims_) {
+                                        out.trimToContent("<![CDATA[", "]]>");
+                                    }
+                                }
+                                final Augmentations charAugs = fAugmentations_
+                                        ? locationAugs(fBeginLineNumber, fBeginColumnNumber,
+                                                fBeginCharacterOffset, ltLine, ltCol, ltOff) : null;
+                                fDocumentHandler.characters(out, charAugs);
+                                out.clear();
+                            }
+                            skipEndTagRest();
+                            fBeginLineNumber = ltLine;
+                            fBeginColumnNumber = ltCol;
+                            fBeginCharacterOffset = ltOff;
+                            fQName_.setValues(null, elementName_, elementName_, null);
+                            setScanner(fContentScanner);
+                            if (fDocumentHandler != null) {
+                                fDocumentHandler.endElement(fQName_,
+                                        fAugmentations_ ? locationAugs(entity) : null);
+                            }
+                            return;
+                        }
+                        if (!"noembed".equals(target) && !"noframes".equals(target)
+                                && out.length() > 0 && fDocumentHandler != null) {
+                            final Augmentations charAugs = fAugmentations_
+                                    ? locationAugs(fBeginLineNumber, fBeginColumnNumber,
+                                            fBeginCharacterOffset, ltLine, ltCol, ltOff) : null;
+                            fDocumentHandler.characters(out, charAugs);
+                            out.clear();
+                            fBeginLineNumber = ltLine;
+                            fBeginColumnNumber = ltCol;
+                            fBeginCharacterOffset = ltOff;
+                        }
+                        out.append('<', '/');
+                    }
+                    else if (slash == -1) {
+                        out.append('<');
+                        return;
+                    }
+                    else {
+                        if (!"noembed".equals(target) && !"noframes".equals(target)
+                                && out.length() > 0 && fDocumentHandler != null) {
+                            final Augmentations charAugs = fAugmentations_
+                                    ? locationAugs(fBeginLineNumber, fBeginColumnNumber,
+                                            fBeginCharacterOffset, ltLine, ltCol, ltOff) : null;
+                            fDocumentHandler.characters(out, charAugs);
+                            out.clear();
+                            fBeginLineNumber = ltLine;
+                            fBeginColumnNumber = ltCol;
+                            fBeginCharacterOffset = ltOff;
+                        }
+                        out.append('<');
+                        entity.rewind();
+                    }
+                    continue;
+                }
                 entity.consumeTo(pos + 1);
                 if (c == 0) {
                     out.append('\uFFFD');
@@ -2224,39 +2821,37 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                     out.append('\n');
                 }
                 else if (c == '&') {
+                    if (out.length() > 0 && fDocumentHandler != null) {
+                        final int ampLine = entity.getLineNumber();
+                        final int ampCol = entity.getColumnNumber() - 1;
+                        final int ampOff = entity.getCharacterOffset() - 1;
+                        final Augmentations preAugs = fAugmentations_
+                                ? locationAugs(fBeginLineNumber, fBeginColumnNumber,
+                                        fBeginCharacterOffset, ampLine, ampCol, ampOff) : null;
+                        fDocumentHandler.characters(out, preAugs);
+                        out.clear();
+                    }
+                    final int ampBeginLine = entity.getLineNumber();
+                    final int ampBeginCol = entity.getColumnNumber() - 1;
+                    final int ampBeginOff = entity.getCharacterOffset() - 1;
                     scanEntityRef(fStringBufferEntityRef, out, false);
-                }
-                else if (c == '<') {
-                    final int slash = entity.read();
-                    if (slash == '/') {
-                        if (matchEndTag(entity, target, targetLen)) {
-                            if (out.length() > 0 && fDocumentHandler != null) {
-                                fDocumentHandler.characters(out, fAugmentations_ ? locationAugs(entity) : null);
-                                out.clear();
-                            }
-                            skipEndTagRest();
-                            fQName_.setValues(null, elementName_, elementName_, null);
-                            setScanner(fContentScanner);
-                            if (fDocumentHandler != null) {
-                                fDocumentHandler.endElement(fQName_,
-                                        fAugmentations_ ? locationAugs(entity) : null);
-                            }
-                            return;
-                        }
-                        if (out.length() > 0 && fDocumentHandler != null) {
-                            fDocumentHandler.characters(out, fAugmentations_ ? locationAugs(entity) : null);
+                    if (fStripLeadingEntityNewline_) {
+                        fStripLeadingEntityNewline_ = false;
+                        if (out.length() == 1 && out.charAt(0) == '\n') {
                             out.clear();
+                            recordBeginLocation(entity);
+                            continue;
                         }
-                        out.append('<', '/');
                     }
-                    else if (slash == -1) {
-                        out.append('<');
-                        return;
+                    if (out.length() > 0 && fDocumentHandler != null) {
+                        final Augmentations entAugs = fAugmentations_
+                                ? locationAugs(ampBeginLine, ampBeginCol, ampBeginOff,
+                                        entity.getLineNumber(), entity.getColumnNumber(),
+                                        entity.getCharacterOffset()) : null;
+                        fDocumentHandler.characters(out, entAugs);
+                        out.clear();
                     }
-                    else {
-                        out.append('<');
-                        entity.rewind();
-                    }
+                    recordBeginLocation(entity);
                 }
             }
         }
@@ -2277,6 +2872,9 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         public int scan(final boolean complete) throws IOException {
             final CurrentEntity entity = fCurrentEntity;
             final XMLString out = fScanScriptContent.clear();
+            recordBeginLocation(entity);
+            boolean inComment = false;
+            boolean inDoubleEscaped = false;
             while (true) {
                 if (entity.offset_ == entity.length_ && entity.load(0) == -1) {
                     if (fActiveIncremental_ != null && !fActiveIncremental_.scriptCreated_) {
@@ -2296,7 +2894,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                 int pos = start;
                 while (pos < len) {
                     final char c = buf[pos];
-                    if (c == '<' || c == '\r' || c == '\n' || c == 0) {
+                    if (c == '<' || (inComment && c == '-') || c == '\r' || c == '\n' || c == 0) {
                         break;
                     }
                     pos++;
@@ -2323,12 +2921,88 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                     entity.incLine();
                     out.append('\n');
                 }
+                else if (c == '-') {
+                    if (inComment) {
+                        final int d2 = entity.read();
+                        if (d2 == '-') {
+                            final int gt = entity.read();
+                            if (gt == '>') {
+                                inComment = false;
+                                inDoubleEscaped = false;
+                                out.append("-->");
+                                continue;
+                            }
+                            if (gt != -1) {
+                                entity.rewind();
+                            }
+                            out.append("--");
+                            continue;
+                        }
+                        if (d2 != -1) {
+                            entity.rewind();
+                        }
+                    }
+                    out.append('-');
+                }
                 else if (c == '<') {
+                    final int ltLine = entity.getLineNumber();
+                    final int ltCol = entity.getColumnNumber();
+                    final int ltOff = entity.getCharacterOffset() - 1;
                     final int slash = entity.read();
+                    if (slash == '!') {
+                        final int d1 = entity.read();
+                        if (d1 == '-') {
+                            final int d2 = entity.read();
+                            if (d2 == '-') {
+                                inComment = true;
+                                out.append("<!--");
+                                continue;
+                            }
+                            if (d2 != -1) {
+                                entity.rewind();
+                            }
+                        }
+                        if (d1 != -1) {
+                            entity.rewind();
+                        }
+                        out.append("<!");
+                        continue;
+                    }
+                    if (inComment && slash != '/' && slash != -1) {
+                        entity.rewind();
+                        if (matchEndTag(entity, "script", 6)) {
+                            inDoubleEscaped = true;
+                            out.append("<script");
+                            continue;
+                        }
+                        out.append('<');
+                        continue;
+                    }
                     if (slash == '/') {
                         if (matchEndTag(entity, "script", 6)) {
-                            emitScript(entity, out);
+                            if (inDoubleEscaped) {
+                                inDoubleEscaped = false;
+                                out.append("</script");
+                                continue;
+                            }
+                            if (out.length() > 0 && fDocumentHandler != null) {
+                                if (fScriptStripCommentDelims_) {
+                                    out.trimToContent("<!--", "-->");
+                                    out.trimToContent("<!--", "--!>");
+                                }
+                                if (fScriptStripCDATADelims_) {
+                                    out.trimToContent("<![CDATA[", "]]>");
+                                }
+                                final Augmentations charAugs = fAugmentations_
+                                        ? locationAugs(fBeginLineNumber, fBeginColumnNumber,
+                                                fBeginCharacterOffset, ltLine, ltCol - 1, ltOff) : null;
+                                fDocumentHandler.characters(out, charAugs);
+                                out.clear();
+                            }
                             skipEndTagRest();
+                            fBeginLineNumber = ltLine;
+                            fBeginColumnNumber = ltCol - 1;
+                            fBeginCharacterOffset = ltOff;
                             fQName_.setValues(null, "script", "script", null);
                             setScanner(fContentScanner);
                             if (fDocumentHandler != null) {
@@ -2356,6 +3030,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             if (out.length() > 0 && fDocumentHandler != null) {
                 if (fScriptStripCommentDelims_) {
                     out.trimToContent("<!--", "-->");
+                    out.trimToContent("<!--", "--!>");
                 }
                 if (fScriptStripCDATADelims_) {
                     out.trimToContent("<![CDATA[", "]]>");
@@ -2371,14 +3046,21 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
      */
     public class PlainTextScanner implements Scanner {
 
+        private boolean decodeEntities_;
+
         public PlainTextScanner() {
             // outer captured via enclosing instance
+        }
+
+        void setDecodeEntities(final boolean decodeEntities) {
+            decodeEntities_ = decodeEntities;
         }
 
         @Override
         public int scan(final boolean complete) throws IOException {
             final CurrentEntity entity = fCurrentEntity;
             final XMLString out = fStringBuffer.clear();
+            recordBeginLocation(entity);
             while (true) {
                 if (entity.offset_ == entity.length_ && entity.load(0) == -1) {
                     break;
@@ -2389,7 +3071,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                 int pos = start;
                 while (pos < len) {
                     final char c = buf[pos];
-                    if (c == '\r' || c == '\n' || c == 0) {
+                    if (c == '\r' || c == '\n' || c == 0 || (decodeEntities_ && c == '&')) {
                         break;
                     }
                     pos++;
@@ -2403,6 +3085,9 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                 entity.consumeTo(pos + 1);
                 if (c == 0) {
                     out.append('\uFFFD');
+                }
+                else if (c == '&') {
+                    scanEntityRef(fStringBufferEntityRef, out, false);
                 }
                 else if (c == '\r') {
                     final int next = entity.read();
@@ -2420,6 +3105,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             if (out.length() > 0 && fDocumentHandler != null) {
                 fDocumentHandler.characters(out, fAugmentations_ ? locationAugs(entity) : null);
             }
+            fLastWasUnclosedCommentOrCdata_ = true;
             return DONE;
         }
     }
@@ -2439,13 +3125,11 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             }
         }
         final int term = entity.read();
-        if (isEndTagNameTerminator(term)) {
-            if (term != -1) {
-                entity.rewind();
-            }
+        if (term != -1 && isEndTagNameTerminator(term)) {
+            entity.rewind();
             return true;
         }
-        entity.rewind(targetLen + 1);
+        entity.rewind(term == -1 ? targetLen : targetLen + 1);
         return false;
     }
 
@@ -2465,17 +3149,22 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         int offset_;
         int length_;
 
+        private static final int REWIND_MARGIN = 64;
+
+        private final int chunkSize_;
         private Reader stream_;
         private int lineNumber_ = 1;
         private int columnNumber_ = 1;
         private int characterOffset_;
         private boolean endReached_;
+        private int mark_ = -1;
 
         CurrentEntity(final Reader stream, final int bufferSize, final String publicId,
                 final String systemId, final String baseSystemId, final String literalSystemId,
                 final String encoding) {
             stream_ = stream;
-            buffer_ = new char[Math.max(64, bufferSize)];
+            chunkSize_ = Math.max(64, bufferSize);
+            buffer_ = new char[chunkSize_ + REWIND_MARGIN];
             this.publicId = publicId;
             this.systemId = systemId;
             this.baseSystemId = baseSystemId;
@@ -2513,6 +3202,18 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             return offset_ < length_;
         }
 
+        void setMark() {
+            mark_ = offset_;
+        }
+
+        void setMark(final int pos) {
+            mark_ = pos;
+        }
+
+        void clearMark() {
+            mark_ = -1;
+        }
+
         int load(final int offset) throws IOException {
             if (offset_ < length_) {
                 return buffer_[offset_] & 0xFFFF;
@@ -2521,13 +3222,36 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                 return -1;
             }
             if (offset == 0) {
-                offset_ = 0;
-                length_ = 0;
+                if (mark_ >= 0) {
+                    if (mark_ > 0) {
+                        final int remaining = length_ - mark_;
+                        if (remaining > 0) {
+                            System.arraycopy(buffer_, mark_, buffer_, 0, remaining);
+                        }
+                        offset_ -= mark_;
+                        length_ = remaining;
+                        mark_ = 0;
+                    }
+                    if (length_ >= buffer_.length) {
+                        buffer_ = Arrays.copyOf(buffer_, buffer_.length << 1);
+                    }
+                }
+                else {
+                    final int keep = Math.min(offset_, REWIND_MARGIN);
+                    if (keep > 0) {
+                        System.arraycopy(buffer_, offset_ - keep, buffer_, 0, keep);
+                    }
+                    offset_ = keep;
+                    length_ = keep;
+                }
             }
             else if (length_ >= buffer_.length) {
                 buffer_ = Arrays.copyOf(buffer_, buffer_.length << 1);
             }
-            final int count = stream_.read(buffer_, length_, buffer_.length - length_);
+            final int maxRead = ((mark_ >= 0 || offset > 0) && length_ < chunkSize_)
+                    ? (chunkSize_ - length_)
+                    : Math.min(chunkSize_, buffer_.length - length_);
+            final int count = stream_.read(buffer_, length_, maxRead);
             if (count == -1) {
                 endReached_ = true;
                 return -1;
@@ -2549,7 +3273,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                 offset_ = 0;
                 length_ = 0;
             }
-            final int count = stream_.read(buffer_, length_, buffer_.length - length_);
+            final int count = stream_.read(buffer_, length_, Math.min(chunkSize_, buffer_.length - length_));
             if (count == -1) {
                 endReached_ = true;
                 return -1;
@@ -2600,6 +3324,16 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             lineNumber_ = 1;
             columnNumber_ = 1;
             characterOffset_ = 0;
+            mark_ = -1;
+        }
+
+        void switchStreamInPlace(final Reader stream, final String encoding) {
+            stream_ = stream;
+            encoding_ = encoding;
+            offset_ = 0;
+            length_ = 0;
+            endReached_ = false;
+            mark_ = -1;
         }
 
         void rewind() {

@@ -85,6 +85,8 @@ public class AbstractDOMParser extends AbstractXMLDocumentParser {
             final Class<? extends DocumentImpl> documentClass) {
         super(config);
         config.addRecognizedFeatures(new String[] {NAMESPACES, INCLUDE_COMMENTS_FEATURE, CREATE_CDATA_NODES_FEATURE});
+        config.setFeature(INCLUDE_COMMENTS_FEATURE, true);
+        config.setFeature(CREATE_CDATA_NODES_FEATURE, true);
         setDocumentClass(documentClass);
     }
 
@@ -228,8 +230,23 @@ public class AbstractDOMParser extends AbstractXMLDocumentParser {
             }
             return;
         }
-        fStringBuffer.append(text);
-        fFirstChunk = false;
+        // Xerces-compatible 1-chunk fast path: append a Text node directly on the first chunk,
+        // and only buffer into fStringBuffer when multiple consecutive chunks arrive.
+        final Node lastChild = fCurrentNode != null ? fCurrentNode.getLastChild() : null;
+        if (fFirstChunk && lastChild instanceof Text textNode) {
+            fStringBuffer.clear();
+            fStringBuffer.append(textNode.getNodeValue());
+            fStringBuffer.append(text);
+            textNode.setNodeValue("");
+            fFirstChunk = false;
+        }
+        else if (!fFirstChunk && fStringBuffer.length() > 0) {
+            fStringBuffer.append(text);
+        }
+        else if (fCurrentNode != null) {
+            fCurrentNode.appendChild(fDocumentImpl.createTextNode(text.toString()));
+            fFirstChunk = true;
+        }
     }
 
     @Override
@@ -261,7 +278,8 @@ public class AbstractDOMParser extends AbstractXMLDocumentParser {
 
     @Override
     public void endDocument(final Augmentations augs) throws XNIException {
-        setCharacterData(false);
+        fStringBuffer.clear();
+        fFirstChunk = false;
         if (fDocumentImpl != null) {
             fDocumentImpl.setErrorChecking(prevErrorChecking_);
         }
@@ -293,10 +311,17 @@ public class AbstractDOMParser extends AbstractXMLDocumentParser {
     }
 
     protected void setCharacterData(final boolean sawChars) {
+        fFirstChunk = false;
         if (!sawChars && fStringBuffer.length() > 0 && fCurrentNode != null) {
-            final Text text = fDocumentImpl.createTextNode(fStringBuffer.toString());
+            final String value = fStringBuffer.toString();
             fStringBuffer.clear();
-            fCurrentNode.appendChild(text);
+            final Node lastChild = fCurrentNode.getLastChild();
+            if (lastChild instanceof Text textNode) {
+                textNode.setNodeValue(value);
+            }
+            else {
+                fCurrentNode.appendChild(fDocumentImpl.createTextNode(value));
+            }
         }
     }
 

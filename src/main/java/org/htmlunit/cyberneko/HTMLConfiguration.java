@@ -55,6 +55,7 @@ public class HTMLConfiguration implements XMLParserConfiguration {
     protected static final String NAMES_ATTRS = "http://cyberneko.org/html/properties/names/attrs";
     public static final String FILTERS = "http://cyberneko.org/html/properties/filters";
     protected static final String ERROR_REPORTER = "http://cyberneko.org/html/properties/error-reporter";
+    protected static final String ERROR_HANDLER = "http://apache.org/xml/properties/internal/error-handler";
     protected static final String ERROR_DOMAIN = "http://cyberneko.org/html";
 
     private static final String ERROR_MESSAGES_BUNDLE = "org.htmlunit.cyberneko.res.ErrorMessages";
@@ -101,7 +102,8 @@ public class HTMLConfiguration implements XMLParserConfiguration {
             NAMES_ELEMS,
             NAMES_ATTRS,
             FILTERS,
-            ERROR_REPORTER
+            ERROR_REPORTER,
+            ERROR_HANDLER
         };
         addRecognizedProperties(baseProperties);
         properties_.put(NAMES_ELEMS, "no-change");
@@ -283,20 +285,20 @@ public class HTMLConfiguration implements XMLParserConfiguration {
     }
 
     protected void reset() throws XMLConfigurationException {
-        // Wire pipeline: scanner -> tagBalancer -> namespaceBinder -> user filters -> documentHandler
+        // Wire pipeline: scanner -> namespaceBinder -> tagBalancer -> user filters -> documentHandler
         XMLDocumentSource lastSource = documentScanner_;
-        final boolean balanceTags = getFeatureOrDefault("http://cyberneko.org/html/features/balance-tags", true);
-        if (balanceTags) {
-            lastSource.setDocumentHandler(tagBalancer_);
-            tagBalancer_.setDocumentSource(lastSource);
-            lastSource = tagBalancer_;
-        }
-
         final boolean namespaces = getFeature(NAMESPACES);
         if (namespaces) {
             lastSource.setDocumentHandler(namespaceBinder_);
             namespaceBinder_.setDocumentSource(lastSource);
             lastSource = namespaceBinder_;
+        }
+
+        final boolean balanceTags = getFeatureOrDefault("http://cyberneko.org/html/features/balance-tags", true);
+        if (balanceTags) {
+            lastSource.setDocumentHandler(tagBalancer_);
+            tagBalancer_.setDocumentSource(lastSource);
+            lastSource = tagBalancer_;
         }
 
         final Object filtersObj = properties_.get(FILTERS);

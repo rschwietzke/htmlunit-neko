@@ -212,6 +212,12 @@ public final class PlaybackInputStream extends InputStream {
                 if (pushbackOffset_ >= pushbackLength_) {
                     pushback_ = null;
                 }
+                if (toCopy < len && pushback_ == null && !recording_) {
+                    final int extra = in_.read(array, off + toCopy, len - toCopy);
+                    if (extra > 0) {
+                        return toCopy + extra;
+                    }
+                }
                 return toCopy;
             }
             pushback_ = null;
@@ -220,6 +226,22 @@ public final class PlaybackInputStream extends InputStream {
             final int toCopy = Math.min(length_ - offset_, len);
             System.arraycopy(buffer_, offset_, array, off, toCopy);
             offset_ += toCopy;
+            // Avoid returning a tiny 2-3 byte BOM-probe chunk when caller asked for more bytes.
+            if (toCopy < len && offset_ == length_ && recording_ && length_ < maxPlaybackBytes_) {
+                final int extra = in_.read(array, off + toCopy, len - toCopy);
+                if (extra > 0) {
+                    if (length_ > maxPlaybackBytes_ - extra) {
+                        disableRecording();
+                    }
+                    else {
+                        ensureBufferCapacity(length_ + extra);
+                        System.arraycopy(array, off + toCopy, buffer_, length_, extra);
+                        length_ += extra;
+                        offset_ = length_;
+                    }
+                    return toCopy + extra;
+                }
+            }
             return toCopy;
         }
         if (!recording_) {

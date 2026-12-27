@@ -43,7 +43,7 @@ public class AttributeMap extends NamedNodeMapImpl {
             previous.ownerNode_ = ownerNode.ownerDocument();
         }
         else {
-            nodes.add(attr);
+            nodes.add(-1 - idx, attr);
         }
         attr.ownerNode_ = ownerNode;
         attr.isOwned(true);
@@ -65,7 +65,8 @@ public class AttributeMap extends NamedNodeMapImpl {
             previous.ownerNode_ = ownerNode.ownerDocument();
         }
         else {
-            nodes.add(attr);
+            final int insertIdx = -1 - findNamePoint(attr.getNodeName());
+            nodes.add(insertIdx >= 0 ? insertIdx : nodes.size(), attr);
         }
         attr.ownerNode_ = ownerNode;
         attr.isOwned(true);

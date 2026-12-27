@@ -168,8 +168,6 @@ public class HTMLWriterFilter extends DefaultFilter {
             switch (c) {
                 case '&' -> fPrinter_.print("&amp;");
                 case '"' -> fPrinter_.print("&quot;");
-                case '<' -> fPrinter_.print("&lt;");
-                case '>' -> fPrinter_.print("&gt;");
                 case '\u00a0' -> fPrinter_.print("&nbsp;");
                 default -> fPrinter_.print(c);
             }
@@ -189,7 +187,9 @@ public class HTMLWriterFilter extends DefaultFilter {
                     case '<' -> fPrinter_.print("&lt;");
                     case '>' -> fPrinter_.print("&gt;");
                     default -> {
-                        if (c > 0x7f) {
+                        if (c > 0x7f || (c != ' ' && c != '\n' && c != '\r'
+                                && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z')
+                                && !(c >= '0' && c <= '9') && c != '-' && c != '_')) {
                             final String ref = entitiesParser_.lookupEntityRefFor(String.valueOf(c));
                             if (ref != null) {
                                 fPrinter_.print(ref);
@@ -248,11 +248,8 @@ public class HTMLWriterFilter extends DefaultFilter {
             }
             fPrinter_.print('"');
         }
-        fPrinter_.print('>');
+        fPrinter_.print(isEmpty ? " />" : ">");
         fPrinter_.flush();
-        if (isEmpty && !fSeenHttpEquiv_) {
-            // nothing extra
-        }
     }
 
     protected void printEndElement(final QName element) {
@@ -301,8 +298,20 @@ public class HTMLWriterFilter extends DefaultFilter {
     }
 
     private static String replaceCharset(final String content, final String encoding) {
-        final int idx = content.toLowerCase(java.util.Locale.ROOT).indexOf("charset=");
+        final String lower = content.toLowerCase(java.util.Locale.ROOT);
+        final int idx = lower.indexOf("charset=");
         if (idx < 0) {
+            // Also normalize whitespace-padded charset declarations (e.g. "charset = ISO8859-1 ").
+            final int wsIdx = lower.indexOf("charset");
+            if (wsIdx >= 0) {
+                int p = wsIdx + 7;
+                while (p < lower.length() && isAsciiWhitespace(lower.charAt(p))) {
+                    p++;
+                }
+                if (p < lower.length() && lower.charAt(p) == '=') {
+                    return lower + ";charset=" + encoding;
+                }
+            }
             return content + ";charset=" + encoding;
         }
         int end = content.indexOf(';', idx + 8);
@@ -310,5 +319,9 @@ public class HTMLWriterFilter extends DefaultFilter {
             end = content.length();
         }
         return content.substring(0, idx + 8) + encoding + content.substring(end);
+    }
+
+    private static boolean isAsciiWhitespace(final char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r';
     }
 }

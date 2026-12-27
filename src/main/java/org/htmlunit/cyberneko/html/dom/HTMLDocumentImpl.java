@@ -182,6 +182,14 @@ public class HTMLDocumentImpl extends DocumentImpl implements HTMLDocument {
         if (namespaceURI == null || namespaceURI.isEmpty()) {
             return createElement(qualifiedName);
         }
+        if (org.htmlunit.cyberneko.filters.NamespaceBinder.XHTML_1_0_URI.equals(namespaceURI)
+                && localpart != null
+                && ("body".equalsIgnoreCase(localpart)
+                        || "html".equalsIgnoreCase(localpart)
+                        || "head".equalsIgnoreCase(localpart)
+                        || "frameset".equalsIgnoreCase(localpart))) {
+            return createElement(localpart);
+        }
         return super.createElementNS(namespaceURI, qualifiedName, localpart);
     }
 
@@ -255,7 +263,7 @@ public class HTMLDocumentImpl extends DocumentImpl implements HTMLDocument {
 
     @Override
     public Attr createAttribute(final String name) throws DOMException {
-        return super.createAttribute(name.toLowerCase(Locale.ROOT));
+        return super.createAttribute(name);
     }
 
     @Override

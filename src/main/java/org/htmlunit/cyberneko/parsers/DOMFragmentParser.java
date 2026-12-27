@@ -18,6 +18,7 @@ import java.io.IOException;
 
 import org.htmlunit.cyberneko.HTMLConfiguration;
 import org.htmlunit.cyberneko.HTMLElementsProvider;
+import org.htmlunit.cyberneko.xerces.dom.CoreDocumentImpl;
 import org.htmlunit.cyberneko.xerces.util.ErrorHandlerWrapper;
 import org.htmlunit.cyberneko.xerces.xni.Augmentations;
 import org.htmlunit.cyberneko.xerces.xni.NamespaceContext;
@@ -96,6 +97,11 @@ public class DOMFragmentParser implements XMLDocumentHandler {
         fDocument_ = fragment.getOwnerDocument();
         fCurrentNode_ = fragment;
         fInCDATASection_ = false;
+        final CoreDocumentImpl coreDoc = fDocument_ instanceof CoreDocumentImpl c ? c : null;
+        final boolean prevErrorChecking = coreDoc != null && coreDoc.getErrorChecking();
+        if (coreDoc != null) {
+            coreDoc.setErrorChecking(false);
+        }
         try {
             final XMLInputSource inputSource = new XMLInputSource(
                     source.getPublicId(), source.getSystemId(), null,
@@ -117,6 +123,9 @@ public class DOMFragmentParser implements XMLDocumentHandler {
             throw new SAXException(ex.getMessage(), cause != null ? cause : ex);
         }
         finally {
+            if (coreDoc != null) {
+                coreDoc.setErrorChecking(prevErrorChecking);
+            }
             fDocumentFragment_ = null;
             fDocument_ = null;
             fCurrentNode_ = null;
@@ -196,9 +205,19 @@ public class DOMFragmentParser implements XMLDocumentHandler {
     @Override
     public void processingInstruction(final String target, final XMLString data,
             final Augmentations augs) throws XNIException {
-        if (fDocument_ != null && fCurrentNode_ != null) {
-            fCurrentNode_.appendChild(fDocument_.createProcessingInstruction(target, data.toString()));
+        if (fDocument_ == null || fCurrentNode_ == null || target == null || target.isEmpty()
+                || data == null || data.length() == 0
+                || target.indexOf(':') >= 0 || target.indexOf('\uFFFD') >= 0
+                || target.equalsIgnoreCase("base")) {
+            return;
         }
+        for (int i = 0; i < data.length(); i++) {
+            final char c = data.charAt(i);
+            if (c == '\uFFFD' || c < ' ') {
+                return;
+            }
+        }
+        fCurrentNode_.appendChild(fDocument_.createProcessingInstruction(target, data.toString()));
     }
 
     @Override
@@ -223,7 +242,9 @@ public class DOMFragmentParser implements XMLDocumentHandler {
                 final String uri = attrs.getURI(i);
                 final String qname = attrs.getQName(i);
                 final String val = attrs.getValue(i);
-                if (uri != null && !uri.isEmpty()) {
+                if (uri != null && !uri.isEmpty()
+                        && !org.htmlunit.cyberneko.filters.NamespaceBinder.XMLNS_URI.equals(uri)
+                        && !org.htmlunit.cyberneko.filters.NamespaceBinder.XML_URI.equals(uri)) {
                     el.setAttributeNS(uri, qname, val);
                 }
                 else {

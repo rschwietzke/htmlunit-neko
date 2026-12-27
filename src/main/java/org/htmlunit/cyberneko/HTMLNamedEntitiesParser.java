@@ -56,7 +56,11 @@ public final class HTMLNamedEntitiesParser {
             final String value = props.getProperty(key);
             root_.add(trimmed, value);
             if (trimmed.endsWith(";")) {
-                reverseMap_.putIfAbsent(value, "&" + trimmed);
+                final String ref = "&" + trimmed;
+                final String prev = reverseMap_.get(value);
+                if (prev == null || isBetterReverseRef(ref, prev)) {
+                    reverseMap_.put(value, ref);
+                }
             }
         }
         root_.optimize();
@@ -67,6 +71,33 @@ public final class HTMLNamedEntitiesParser {
      *
      * @return singleton named-entity parser
      */
+    private static boolean isBetterReverseRef(final String candidate, final String current) {
+        final boolean candAllCaps = isAllCapsEntity(candidate);
+        final boolean currAllCaps = isAllCapsEntity(current);
+        if (candAllCaps != currAllCaps) {
+            return !candAllCaps;
+        }
+        if (candidate.length() != current.length()) {
+            return candidate.length() > current.length();
+        }
+        return candidate.compareTo(current) < 0;
+    }
+
+    private static boolean isAllCapsEntity(final String ref) {
+        final int end = ref.length() - 1;
+        boolean hasLetter = false;
+        for (int i = 1; i < end; i++) {
+            final char c = ref.charAt(i);
+            if (Character.isLetter(c)) {
+                hasLetter = true;
+                if (Character.isLowerCase(c)) {
+                    return false;
+                }
+            }
+        }
+        return hasLetter;
+    }
+
     public static HTMLNamedEntitiesParser get() {
         return INSTANCE;
     }
