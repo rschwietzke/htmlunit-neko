@@ -22,7 +22,7 @@ import org.w3c.dom.DOMException;
  */
 public class ElementNSImpl extends ElementImpl {
 
-    static final String xmlURI = "http://www.w3.org/XML/1998/namespace";
+    static final String XML_URI = "http://www.w3.org/XML/1998/namespace";
 
     protected String namespaceURI;
     protected String localName;
@@ -89,7 +89,7 @@ public class ElementNSImpl extends ElementImpl {
         if (attributes_ == null) {
             return null;
         }
-        final Attr nsAttr = (Attr) attributes_.getNamedItemNS(xmlURI, "base");
+        final Attr nsAttr = (Attr) attributes_.getNamedItemNS(XML_URI, "base");
         return nsAttr != null ? nsAttr : (Attr) attributes_.getNamedItem("xml:base");
     }
 

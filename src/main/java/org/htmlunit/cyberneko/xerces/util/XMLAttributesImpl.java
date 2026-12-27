@@ -340,7 +340,7 @@ public class XMLAttributesImpl implements XMLAttributes {
     /**
      * Pooled attribute entry holding name, type, value, and specified flag.
      */
-    public static class Attribute implements Cloneable {
+    public static class Attribute {
         final QName name_ = new QName();
         String type_;
         String value_;
@@ -354,6 +354,8 @@ public class XMLAttributesImpl implements XMLAttributes {
         }
 
         /**
+         * Returns the attribute qualified name.
+         *
          * @return the attribute qualified name
          */
         public QName getQName() {
@@ -361,6 +363,8 @@ public class XMLAttributesImpl implements XMLAttributes {
         }
 
         /**
+         * Returns the attribute value.
+         *
          * @return the attribute value
          */
         public String getValue() {

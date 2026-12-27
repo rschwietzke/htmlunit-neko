@@ -21,8 +21,8 @@ import org.w3c.dom.DOMException;
  */
 public class AttrNSImpl extends AttrImpl {
 
-    static final String xmlnsURI = "http://www.w3.org/2000/xmlns/";
-    static final String xmlURI = "http://www.w3.org/XML/1998/namespace";
+    static final String XMLNS_URI = "http://www.w3.org/2000/xmlns/";
+    static final String XML_URI = "http://www.w3.org/XML/1998/namespace";
 
     private String namespaceURI_;
     private String localName_;

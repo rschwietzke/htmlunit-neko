@@ -102,9 +102,9 @@ public class SimpleArrayList<T> implements List<T> {
 
     @Override
     @SuppressWarnings("unchecked")
-    public <U> U[] toArray(final U[] target) {
+    public <T> T[] toArray(final T[] target) {
         if (target.length < size_) {
-            return (U[]) Arrays.copyOf(data_, size_, target.getClass());
+            return (T[]) Arrays.copyOf(data_, size_, target.getClass());
         }
         System.arraycopy(data_, 0, target, 0, size_);
         if (target.length > size_) {

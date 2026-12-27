@@ -62,6 +62,8 @@ public class QName implements Cloneable {
     }
 
     /**
+     * Returns the namespace prefix, or {@code null}.
+     *
      * @return the namespace prefix, or {@code null}
      */
     public String getPrefix() {
@@ -78,6 +80,8 @@ public class QName implements Cloneable {
     }
 
     /**
+     * Returns the local name, or {@code null}.
+     *
      * @return the local name, or {@code null}
      */
     public String getLocalpart() {
@@ -85,6 +89,8 @@ public class QName implements Cloneable {
     }
 
     /**
+     * Returns the raw qualified name, or {@code null}.
+     *
      * @return the raw qualified name, or {@code null}
      */
     public String getRawname() {
@@ -101,6 +107,8 @@ public class QName implements Cloneable {
     }
 
     /**
+     * Returns the namespace URI, or {@code null}.
+     *
      * @return the namespace URI, or {@code null}
      */
     public String getUri() {

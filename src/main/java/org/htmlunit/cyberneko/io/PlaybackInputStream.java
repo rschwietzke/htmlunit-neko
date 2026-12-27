@@ -22,9 +22,8 @@ import java.util.Arrays;
  * {@link InputStream} wrapper that inspects the leading bytes for a Unicode BOM and optionally
  * records bytes read from the underlying stream up to a configurable limit so the parser can rewind
  * and re-decode when a {@code <meta>} charset or XML declaration specifies a different encoding.
- * <p>
- * Once {@link #clear()} is called or the recording limit is exceeded, reads pass directly through
- * to the wrapped stream with minimal overhead while still draining any pushed-back BOM probe bytes.
+ * <p>Once {@link #clear()} is called or the recording limit is exceeded, reads pass directly through
+ * to the wrapped stream with minimal overhead while still draining any pushed-back BOM probe bytes.</p>
  */
 public final class PlaybackInputStream extends InputStream {
 

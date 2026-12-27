@@ -121,6 +121,8 @@ public class XMLString implements CharSequence {
     }
 
     /**
+     * Returns current backing array capacity.
+     *
      * @return current backing array capacity
      */
     public int capacity() {
@@ -248,6 +250,8 @@ public class XMLString implements CharSequence {
     }
 
     /**
+     * Returns minimum capacity growth increment.
+     *
      * @return minimum capacity growth increment
      */
     public int getGrowBy() {

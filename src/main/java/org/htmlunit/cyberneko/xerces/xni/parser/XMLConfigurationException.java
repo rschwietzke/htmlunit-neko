@@ -54,6 +54,8 @@ public class XMLConfigurationException extends XNIException {
     }
 
     /**
+     * Returns {@link #NOT_RECOGNIZED} or {@link #NOT_SUPPORTED}.
+     *
      * @return {@link #NOT_RECOGNIZED} or {@link #NOT_SUPPORTED}
      */
     public short getType() {
@@ -61,6 +63,8 @@ public class XMLConfigurationException extends XNIException {
     }
 
     /**
+     * Returns offending feature or property identifier.
+     *
      * @return offending feature or property identifier
      */
     public String getIdentifier() {

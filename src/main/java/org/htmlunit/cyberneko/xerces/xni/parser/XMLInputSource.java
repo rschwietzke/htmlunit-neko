@@ -79,6 +79,8 @@ public class XMLInputSource {
     }
 
     /**
+     * Updates the value.
+     *
      * @param publicId new public identifier
      */
     public void setPublicId(final String publicId) {
@@ -86,6 +88,8 @@ public class XMLInputSource {
     }
 
     /**
+     * Returns public identifier.
+     *
      * @return public identifier
      */
     public String getPublicId() {
@@ -93,6 +97,8 @@ public class XMLInputSource {
     }
 
     /**
+     * Updates the value.
+     *
      * @param systemId new system identifier
      */
     public void setSystemId(final String systemId) {
@@ -100,6 +106,8 @@ public class XMLInputSource {
     }
 
     /**
+     * Returns system identifier.
+     *
      * @return system identifier
      */
     public String getSystemId() {
@@ -107,6 +115,8 @@ public class XMLInputSource {
     }
 
     /**
+     * Updates the value.
+     *
      * @param baseSystemId new base system identifier
      */
     public void setBaseSystemId(final String baseSystemId) {
@@ -114,6 +124,8 @@ public class XMLInputSource {
     }
 
     /**
+     * Returns base system identifier.
+     *
      * @return base system identifier
      */
     public String getBaseSystemId() {
@@ -121,6 +133,8 @@ public class XMLInputSource {
     }
 
     /**
+     * Updates the value.
+     *
      * @param byteStream new byte stream
      */
     public void setByteStream(final InputStream byteStream) {
@@ -128,6 +142,8 @@ public class XMLInputSource {
     }
 
     /**
+     * Returns byte stream or {@code null}.
+     *
      * @return byte stream or {@code null}
      */
     public InputStream getByteStream() {
@@ -135,6 +151,8 @@ public class XMLInputSource {
     }
 
     /**
+     * Updates the value.
+     *
      * @param charStream new character stream
      */
     public void setCharacterStream(final Reader charStream) {
@@ -142,6 +160,8 @@ public class XMLInputSource {
     }
 
     /**
+     * Returns character stream or {@code null}.
+     *
      * @return character stream or {@code null}
      */
     public Reader getCharacterStream() {
@@ -149,6 +169,8 @@ public class XMLInputSource {
     }
 
     /**
+     * Updates the value.
+     *
      * @param encoding character encoding name
      */
     public void setEncoding(final String encoding) {
@@ -156,6 +178,8 @@ public class XMLInputSource {
     }
 
     /**
+     * Returns character encoding name or {@code null}.
+     *
      * @return character encoding name or {@code null}
      */
     public String getEncoding() {

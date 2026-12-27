@@ -384,7 +384,7 @@ public abstract class NodeImpl implements Node, NodeList, EventTarget, Cloneable
                 }
                 if (hasAttributes()) {
                     final NamedNodeMap attrs = getAttributes();
-                    final Node xmlnsAttr = attrs.getNamedItemNS(AttrNSImpl.xmlnsURI, "xmlns");
+                    final Node xmlnsAttr = attrs.getNamedItemNS(AttrNSImpl.XMLNS_URI, "xmlns");
                     final Node fallback = xmlnsAttr != null ? xmlnsAttr : attrs.getNamedItem("xmlns");
                     if (fallback != null) {
                         final String val = fallback.getNodeValue();
@@ -456,7 +456,7 @@ public abstract class NodeImpl implements Node, NodeList, EventTarget, Cloneable
                         final String attrPrefix = attr.getPrefix();
                         final String attrValue = attr.getNodeValue();
                         final String attrNs = attr.getNamespaceURI();
-                        if (AttrNSImpl.xmlnsURI.equals(attrNs)) {
+                        if (AttrNSImpl.XMLNS_URI.equals(attrNs)) {
                             if (specifiedPrefix == null && "xmlns".equals(attr.getNodeName())) {
                                 yield attrValue.isEmpty() ? null : attrValue;
                             }
@@ -512,7 +512,7 @@ public abstract class NodeImpl implements Node, NodeList, EventTarget, Cloneable
                 final Node attr = attrs.item(i);
                 final String attrNs = attr.getNamespaceURI();
                 final String attrPrefix = attr.getPrefix();
-                if (AttrNSImpl.xmlnsURI.equals(attrNs) && "xmlns".equals(attrPrefix)
+                if (AttrNSImpl.XMLNS_URI.equals(attrNs) && "xmlns".equals(attrPrefix)
                         && namespaceURI.equals(attr.getNodeValue())) {
                     final String local = attr.getLocalName();
                     final String found = originalElement.lookupNamespaceURI(local);

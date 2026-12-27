@@ -50,20 +50,6 @@ public final class DOMMessageFormatter {
             msg = RESOURCE_BUNDLE.getString("BadMessageKey");
             throw new MissingResourceException(key, msg, key);
         }
-        if (msg == null) {
-            msg = key;
-            if (arguments != null && arguments.length > 0) {
-                final StringBuilder sb = new StringBuilder(msg);
-                sb.append('?');
-                for (int i = 0; i < arguments.length; i++) {
-                    if (i > 0) {
-                        sb.append('&');
-                    }
-                    sb.append(arguments[i]);
-                }
-                msg = sb.toString();
-            }
-        }
         return msg;
     }
 }

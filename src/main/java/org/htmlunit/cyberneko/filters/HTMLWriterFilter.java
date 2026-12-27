@@ -34,10 +34,9 @@ import org.htmlunit.cyberneko.xerces.xni.XNIException;
 
 /**
  * XNI filter that serializes HTML events to a {@link Writer} or {@link OutputStream}.
- * <p>
- * Properly escapes attribute values ({@code &amp;}, {@code &quot;}, {@code &lt;}, {@code &gt;},
+ * <p>Properly escapes attribute values ({@code &amp;}, {@code &quot;}, {@code &lt;}, {@code &gt;},
  * {@code &nbsp;}) and entity-encodes decoded content of {@code <textarea>} and {@code <title>}
- * so round-tripping prevents double-decoding and injection (CVE-2026-104828).
+ * so round-tripping prevents double-decoding and injection (CVE-2026-104828).</p>
  */
 public class HTMLWriterFilter extends DefaultFilter {
 
@@ -47,7 +46,6 @@ public class HTMLWriterFilter extends DefaultFilter {
     private final HTMLNamedEntitiesParser entitiesParser_ = HTMLNamedEntitiesParser.get();
 
     private boolean fSeenRootElement_;
-    private boolean fSeenHttpEquiv_;
     private int fElementDepth_;
     private boolean fPrintChars_ = true;
     private boolean fNormalize_ = true;
@@ -55,7 +53,8 @@ public class HTMLWriterFilter extends DefaultFilter {
     private boolean fInEscapableRawText_;
 
     public HTMLWriterFilter() {
-        this(new OutputStreamWriter(System.out, StandardCharsets.UTF_8), "UTF-8", new HTMLElements());
+        this(new OutputStreamWriter(new java.io.FileOutputStream(java.io.FileDescriptor.out),
+                StandardCharsets.UTF_8), "UTF-8", new HTMLElements());
     }
 
     public HTMLWriterFilter(final OutputStream outputStream, final String encoding)
@@ -85,7 +84,6 @@ public class HTMLWriterFilter extends DefaultFilter {
     public void startDocument(final XMLLocator locator, final String encoding,
             final NamespaceContext nscontext, final Augmentations augs) throws XNIException {
         fSeenRootElement_ = false;
-        fSeenHttpEquiv_ = false;
         fElementDepth_ = 0;
         fPrintChars_ = true;
         fInRawText_ = 0;
@@ -224,7 +222,6 @@ public class HTMLWriterFilter extends DefaultFilter {
                 }
             }
             if ("content-type".equalsIgnoreCase(httpEquiv)) {
-                fSeenHttpEquiv_ = true;
                 if (contentIndex != -1 && fEncoding_ != null) {
                     originalContent = attributes.getValue(contentIndex);
                 }

@@ -50,6 +50,6 @@ public final class SAXMessageFormatter {
             msg = RESOURCE_BUNDLE.getString("BadMessageKey");
             throw new MissingResourceException(key, msg, key);
         }
-        return msg == null ? key : msg;
+        return msg;
     }
 }

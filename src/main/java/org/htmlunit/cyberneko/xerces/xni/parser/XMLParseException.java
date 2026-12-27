@@ -88,6 +88,8 @@ public class XMLParseException extends XNIException {
     }
 
     /**
+     * Returns public ID at error location.
+     *
      * @return public ID at error location
      */
     public String getPublicId() {
@@ -95,6 +97,8 @@ public class XMLParseException extends XNIException {
     }
 
     /**
+     * Returns expanded system ID at error location.
+     *
      * @return expanded system ID at error location
      */
     public String getSystemId() {
@@ -102,6 +106,8 @@ public class XMLParseException extends XNIException {
     }
 
     /**
+     * Returns literal system ID at error location.
+     *
      * @return literal system ID at error location
      */
     public String getLiteralSystemId() {
@@ -109,6 +115,8 @@ public class XMLParseException extends XNIException {
     }
 
     /**
+     * Returns base system ID at error location.
+     *
      * @return base system ID at error location
      */
     public String getBaseSystemId() {
@@ -116,6 +124,8 @@ public class XMLParseException extends XNIException {
     }
 
     /**
+     * Returns 1-based line number, or {@code -1}.
+     *
      * @return 1-based line number, or {@code -1}
      */
     public int getLineNumber() {
@@ -123,6 +133,8 @@ public class XMLParseException extends XNIException {
     }
 
     /**
+     * Returns 1-based column number, or {@code -1}.
+     *
      * @return 1-based column number, or {@code -1}
      */
     public int getColumnNumber() {
@@ -130,6 +142,8 @@ public class XMLParseException extends XNIException {
     }
 
     /**
+     * Returns 0-based character offset, or {@code -1}.
+     *
      * @return 0-based character offset, or {@code -1}
      */
     public int getCharacterOffset() {

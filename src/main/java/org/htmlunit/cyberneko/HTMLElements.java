@@ -22,9 +22,8 @@ import org.htmlunit.cyberneko.util.FastHashMap;
 /**
  * Metadata registry for all known HTML elements, precomputing O(1) bitsets for {@code closes}
  * and {@code parent} checks so tag balancing avoids linear array scans on every start/end tag.
- * <p>
- * Thread-safe when used as a shared read-only catalog; wrap in {@link HTMLElementsWithCache}
- * per parse run if caching unknown element names is desired.
+ * <p>Thread-safe when used as a shared read-only catalog; wrap in {@link HTMLElementsWithCache}
+ * per parse run if caching unknown element names is desired.</p>
  */
 public class HTMLElements implements HTMLElementsProvider {
 

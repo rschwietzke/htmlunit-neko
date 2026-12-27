@@ -513,7 +513,7 @@ public class CoreDocumentImpl extends ParentNode implements Document {
             case CDATA_SECTION_NODE -> createCDATASection(source.getNodeValue());
             case COMMENT_NODE -> createComment(source.getNodeValue());
             case PROCESSING_INSTRUCTION_NODE ->
-                    createProcessingInstruction(((ProcessingInstruction) source).getTarget(), source.getNodeValue());
+                createProcessingInstruction(((ProcessingInstruction) source).getTarget(), source.getNodeValue());
             case DOCUMENT_FRAGMENT_NODE -> {
                 final DocumentFragment dst = createDocumentFragment();
                 if (deep) {
@@ -636,7 +636,7 @@ public class CoreDocumentImpl extends ParentNode implements Document {
             case DOCUMENT_NODE -> cType == ELEMENT_NODE || cType == PROCESSING_INSTRUCTION_NODE
                     || cType == COMMENT_NODE || cType == DOCUMENT_TYPE_NODE;
             case DOCUMENT_FRAGMENT_NODE, ELEMENT_NODE, ENTITY_NODE, ENTITY_REFERENCE_NODE ->
-                    cType == ELEMENT_NODE || cType == TEXT_NODE || cType == CDATA_SECTION_NODE
+                cType == ELEMENT_NODE || cType == TEXT_NODE || cType == CDATA_SECTION_NODE
                     || cType == ENTITY_REFERENCE_NODE || cType == PROCESSING_INSTRUCTION_NODE
                     || cType == COMMENT_NODE;
             case ATTRIBUTE_NODE -> cType == TEXT_NODE || cType == ENTITY_REFERENCE_NODE;

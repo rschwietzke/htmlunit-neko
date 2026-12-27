@@ -208,7 +208,7 @@ public class DOMFragmentParser implements XMLDocumentHandler {
         if (fDocument_ == null || fCurrentNode_ == null || target == null || target.isEmpty()
                 || data == null || data.length() == 0
                 || target.indexOf(':') >= 0 || target.indexOf('\uFFFD') >= 0
-                || target.equalsIgnoreCase("base")) {
+                || "base".equalsIgnoreCase(target)) {
             return;
         }
         for (int i = 0; i < data.length(); i++) {

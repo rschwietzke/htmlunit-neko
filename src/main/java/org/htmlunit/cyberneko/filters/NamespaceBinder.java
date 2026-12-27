@@ -85,7 +85,6 @@ public class NamespaceBinder extends DefaultFilter {
     private boolean fOverrideNamespaces_;
     private boolean fInsertNamespaces_;
     private short fNamesElems_ = NAMES_NO_CHANGE;
-    private short fNamesAttrs_ = NAMES_NO_CHANGE;
     private String fNamespacesURI_ = XHTML_1_0_URI;
     private boolean fNamespaceDeclSeen_;
     private boolean fCurrentSynthesized_;
@@ -130,9 +129,8 @@ public class NamespaceBinder extends DefaultFilter {
         fOverrideNamespaces_ = manager.getFeature(OVERRIDE_NAMESPACES);
         fInsertNamespaces_ = manager.getFeature(INSERT_NAMESPACES);
         fNamesElems_ = getNamesValue(String.valueOf(manager.getProperty(NAMES_ELEMS)));
-        fNamesAttrs_ = getNamesValue(String.valueOf(manager.getProperty(NAMES_ATTRS)));
-        final String uri = String.valueOf(manager.getProperty(NAMESPACES_URI));
-        fNamespacesURI_ = uri != null ? uri : XHTML_1_0_URI;
+        final Object uriObj = manager.getProperty(NAMESPACES_URI);
+        fNamespacesURI_ = uriObj != null ? uriObj.toString() : XHTML_1_0_URI;
         fNamespaceContext_.reset();
         fNamespaceDeclSeen_ = false;
     }

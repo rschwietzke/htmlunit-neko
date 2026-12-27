@@ -90,6 +90,8 @@ public final class XMLChar {
     }
 
     /**
+     * Returns {@code true} if valid XML 1.0 NameStartChar.
+     *
      * @param c code point
      * @return {@code true} if valid XML 1.0 NameStartChar
      */
@@ -98,6 +100,8 @@ public final class XMLChar {
     }
 
     /**
+     * Returns {@code true} if valid XML 1.0 NameChar.
+     *
      * @param c code point
      * @return {@code true} if valid XML 1.0 NameChar
      */
@@ -106,6 +110,8 @@ public final class XMLChar {
     }
 
     /**
+     * Returns {@code true} if valid XML 1.0 NCNameStartChar.
+     *
      * @param c code point
      * @return {@code true} if valid XML 1.0 NCNameStartChar
      */
@@ -114,6 +120,8 @@ public final class XMLChar {
     }
 
     /**
+     * Returns {@code true} if valid XML 1.0 NCNameChar.
+     *
      * @param c code point
      * @return {@code true} if valid XML 1.0 NCNameChar
      */

@@ -14,8 +14,6 @@
  */
 package org.htmlunit.cyberneko.html.dom;
 
-import java.util.Locale;
-
 import org.htmlunit.cyberneko.xerces.dom.DocumentImpl;
 import org.htmlunit.cyberneko.xerces.dom.ElementImpl;
 import org.w3c.dom.Attr;

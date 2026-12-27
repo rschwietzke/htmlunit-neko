@@ -36,11 +36,10 @@ import org.htmlunit.cyberneko.xerces.xni.parser.XMLParserConfiguration;
 
 /**
  * High-speed, low-allocation HTML tag balancer implementing {@link XMLDocumentFilter}.
- * <p>
- * Maintains an open-element stack with O(1) open-count tracking per element code, a parallel
+ * <p>Maintains an open-element stack with O(1) open-count tracking per element code, a parallel
  * active formatting stack, buffered pre-body text ({@link LostText}), and buffered
  * after-{@code </head>} whitespace/comments/PIs so documents are balanced consistently with
- * browser rules while minimizing per-tag allocations.
+ * browser rules while minimizing per-tag allocations.</p>
  */
 public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
 
@@ -1078,7 +1077,8 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                         if (fReportErrors) {
                             fErrorReporter.reportWarning("HTML2002", new Object[] {elem.getRawname(), "body"});
                             if (!fSeenHeadElement) {
-                                fErrorReporter.reportWarning("HTML2002", new Object[] {modifyName("head"), modifyName("html")});
+                                fErrorReporter.reportWarning("HTML2002",
+                                        new Object[] {modifyName("head"), modifyName("html")});
                             }
                         }
                         if (!fSeenRootElement) {
@@ -1101,7 +1101,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
             flushPendingReopen();
         }
 
-        // For <td>/<th>, inspect row/rowgroup scope BEFORE auto-closing an open cell (matches bounded 100-entry search).
+        // For <td>/<th>, inspect row/rowgroup scope BEFORE auto-closing an open cell (bounded 100-entry search).
         boolean tdNeedsRowGroup = false;
         boolean tdNeedsTr = false;
         boolean tdPreChecked = false;
@@ -1919,7 +1919,8 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
     }
 
     private void closeElementUpTo(final short code, final Augmentations augs) {
-        final int minIdx = ((code == HTMLElements.SVG || code == HTMLElements.HEAD) && fFragmentContextDepth_ > 0) ? 0 : fFragmentContextDepth_;
+        final int minIdx = ((code == HTMLElements.SVG || code == HTMLElements.HEAD)
+                && fFragmentContextDepth_ > 0) ? 0 : fFragmentContextDepth_;
         for (int i = fElementStack.length - 1; i >= minIdx; i--) {
             if (fElementStack.data[i].element.code == code) {
                 popDownTo(i, augs);
@@ -2214,14 +2215,8 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         if (isStart && !fReopenList_.isEmpty()) {
             // Re-open clone of original <a>/<nobr> inside the innermost reopened element.
             final XMLAttributes cloneAttrs = target.attributes != null ? target.attributes : EMPTY_ATTRS;
-            if (isElementDepthExceeded()) {
-                callStartElement(target.qname, cloneAttrs, synthesizedAugs());
-                callEndElement(target.qname, synthesizedAugs());
-            }
-            else {
-                callStartElement(target.qname, cloneAttrs, synthesizedAugs());
-                callEndElement(target.qname, synthesizedAugs());
-            }
+            callStartElement(target.qname, cloneAttrs, synthesizedAugs());
+            callEndElement(target.qname, synthesizedAugs());
         }
         fReopenList_.clear();
     }

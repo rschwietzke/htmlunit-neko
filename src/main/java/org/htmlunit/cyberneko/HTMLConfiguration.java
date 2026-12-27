@@ -55,7 +55,7 @@ public class HTMLConfiguration implements XMLParserConfiguration {
     protected static final String NAMES_ATTRS = "http://cyberneko.org/html/properties/names/attrs";
     public static final String FILTERS = "http://cyberneko.org/html/properties/filters";
     protected static final String ERROR_REPORTER = "http://cyberneko.org/html/properties/error-reporter";
-    protected static final String ERROR_HANDLER = "http://apache.org/xml/properties/internal/error-handler";
+    private static final String ERROR_HANDLER = "http://apache.org/xml/properties/internal/error-handler";
     protected static final String ERROR_DOMAIN = "http://cyberneko.org/html";
 
     private static final String ERROR_MESSAGES_BUNDLE = "org.htmlunit.cyberneko.res.ErrorMessages";

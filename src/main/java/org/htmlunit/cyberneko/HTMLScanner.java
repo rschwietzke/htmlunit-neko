@@ -47,7 +47,6 @@ import org.htmlunit.cyberneko.xerces.xni.parser.XMLParserConfiguration;
 
 /**
  * High-speed, low-allocation HTML5-compatible tokenizer and scanner producing XNI events.
- * <p>
  * Key performance techniques:
  * <ul>
  *   <li>Hoisted local buffer references ({@code char[] buf}, {@code int off}, {@code int len})
@@ -347,8 +346,6 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         fStripLeadingEntityNewline_ = false;
         fSeenDoctype_ = false;
         fReportedMissingEncoding_ = false;
-        fPreserveBeginLocation_ = false;
-        fLastWasUnclosedCommentOrCdata_ = false;
         fElementCount = 0;
         fElementDepth = 0;
         fCurrentEntity = new CurrentEntity(new IncrementalReader(""), fReaderBufferSize_,
@@ -784,12 +781,12 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
     }
 
     private static boolean isAsciiCompatible(final String lower) {
-        return lower.startsWith("utf-8") || lower.equals("utf8")
+        return lower.startsWith("utf-8") || "utf8".equals(lower)
                 || lower.startsWith("iso-8859") || lower.startsWith("iso8859")
-                || lower.startsWith("us-ascii") || lower.equals("ascii")
+                || lower.startsWith("us-ascii") || "ascii".equals(lower)
                 || lower.startsWith("windows-125") || lower.startsWith("cp125")
                 || lower.startsWith("koi8") || lower.startsWith("mac")
-                || lower.startsWith("shift_jis") || lower.equals("sjis")
+                || lower.startsWith("shift_jis") || "sjis".equals(lower)
                 || lower.startsWith("windows-31j") || lower.startsWith("euc-")
                 || lower.startsWith("gb") || lower.startsWith("big5");
     }
@@ -3536,7 +3533,6 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         final StringBuilder pending_ = new StringBuilder();
         private Scanner evalScanner_ = fContentScanner;
         boolean scriptCreated_;
-        private int tokenStart_ = -1;
 
         IncrementalEvaluation(final HTMLScanner outer, final String systemId) {
             systemId_ = systemId;
@@ -3656,11 +3652,11 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         }
 
         void tokenStart(final int startOffset) {
-            tokenStart_ = startOffset;
+            // no-op
         }
 
         void tokenEnd() {
-            tokenStart_ = -1;
+            // no-op
         }
     }
 }
