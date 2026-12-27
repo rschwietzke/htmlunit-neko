@@ -1,0 +1,110 @@
+/*
+ * Copyright (c) 2017-2026 Ronald Brill
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.htmlunit.cyberneko.xerces.dom;
+
+import org.w3c.dom.Attr;
+import org.w3c.dom.DOMException;
+
+/**
+ * Namespace-aware DOM element node.
+ */
+public class ElementNSImpl extends ElementImpl {
+
+    static final String xmlURI = "http://www.w3.org/XML/1998/namespace";
+
+    protected String namespaceURI;
+    protected String localName;
+
+    protected ElementNSImpl(final CoreDocumentImpl ownerDocument, final String namespaceURI,
+            final String qualifiedName) throws DOMException {
+        super(ownerDocument, qualifiedName);
+        setName(namespaceURI, qualifiedName);
+    }
+
+    protected ElementNSImpl(final CoreDocumentImpl ownerDocument, final String namespaceURI,
+            final String qualifiedName, final String localName) throws DOMException {
+        super(ownerDocument, qualifiedName);
+        this.namespaceURI = namespaceURI != null && namespaceURI.isEmpty() ? null : namespaceURI;
+        this.localName = localName;
+    }
+
+    void rename(final String namespaceURI, final String qualifiedName) {
+        name_ = qualifiedName;
+        setName(namespaceURI, qualifiedName);
+        changed();
+    }
+
+    private void setName(final String namespaceURI, final String qname) {
+        this.namespaceURI = namespaceURI != null && namespaceURI.isEmpty() ? null : namespaceURI;
+        if (qname != null) {
+            final int colon = qname.indexOf(':');
+            this.localName = colon < 0 ? qname : qname.substring(colon + 1);
+        }
+        else {
+            this.localName = null;
+        }
+    }
+
+    @Override
+    public String getNamespaceURI() {
+        return namespaceURI;
+    }
+
+    @Override
+    public String getPrefix() {
+        final int colon = name_.indexOf(':');
+        return colon < 0 ? null : name_.substring(0, colon);
+    }
+
+    @Override
+    public void setPrefix(final String prefix) throws DOMException {
+        if (prefix == null || prefix.isEmpty()) {
+            name_ = localName;
+        }
+        else {
+            name_ = prefix + ':' + localName;
+        }
+        changed();
+    }
+
+    @Override
+    public String getLocalName() {
+        return localName;
+    }
+
+    @Override
+    protected Attr getXMLBaseAttribute() {
+        if (attributes_ == null) {
+            return null;
+        }
+        final Attr nsAttr = (Attr) attributes_.getNamedItemNS(xmlURI, "base");
+        return nsAttr != null ? nsAttr : (Attr) attributes_.getNamedItem("xml:base");
+    }
+
+    @Override
+    public String getTypeName() {
+        return null;
+    }
+
+    @Override
+    public String getTypeNamespace() {
+        return null;
+    }
+
+    @Override
+    public boolean isDerivedFrom(final String typeNamespaceArg, final String typeNameArg, final int derivationMethod) {
+        return false;
+    }
+}

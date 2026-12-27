@@ -1,0 +1,283 @@
+/*
+ * Copyright (c) 2017-2026 Ronald Brill
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.htmlunit.cyberneko.io;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Arrays;
+
+/**
+ * {@link InputStream} wrapper that inspects the leading bytes for a Unicode BOM and optionally
+ * records bytes read from the underlying stream up to a configurable limit so the parser can rewind
+ * and re-decode when a {@code <meta>} charset or XML declaration specifies a different encoding.
+ * <p>
+ * Once {@link #clear()} is called or the recording limit is exceeded, reads pass directly through
+ * to the wrapped stream with minimal overhead while still draining any pushed-back BOM probe bytes.
+ */
+public final class PlaybackInputStream extends InputStream {
+
+    /** Default maximum number of bytes recorded for charset re-decoding (64 KiB). */
+    public static final int DEFAULT_MAX_PLAYBACK_BYTES = 65_536;
+
+    private static final int INITIAL_BUFFER_SIZE = 1024;
+
+    private final InputStream in_;
+    private final int maxPlaybackBytes_;
+
+    /** Recorded bytes (starting after any detected BOM). */
+    private byte[] buffer_;
+    /** Number of valid bytes stored in {@link #buffer_}. */
+    private int length_;
+    /** Current read offset into {@link #buffer_}. */
+    private int offset_;
+    /** Byte index after a detected BOM (replayed start offset). */
+    private int pushbackEnd_;
+    /** Whether we are actively recording bytes read from {@link #in_}. */
+    private boolean recording_ = true;
+    /** Whether playback is still possible (recording not cleared and limit not exceeded). */
+    private boolean canPlayback_ = true;
+    /** True when the underlying stream is drained after BOM detection with recording disabled. */
+    private boolean cleared_;
+    /** Pushback bytes left over from BOM detection when {@link #clear()} or limit drop occurs. */
+    private byte[] pushback_;
+    private int pushbackOffset_;
+    private int pushbackLength_;
+
+    /**
+     * Wraps {@code in} with {@link #DEFAULT_MAX_PLAYBACK_BYTES}.
+     *
+     * @param in underlying byte stream
+     */
+    public PlaybackInputStream(final InputStream in) {
+        this(in, DEFAULT_MAX_PLAYBACK_BYTES);
+    }
+
+    /**
+     * Wraps {@code in} with the given maximum playback buffer size.
+     *
+     * @param in underlying byte stream
+     * @param maxPlaybackBytes maximum number of bytes to retain ({@code 0} disables recording)
+     */
+    public PlaybackInputStream(final InputStream in, final int maxPlaybackBytes) {
+        if (in == null) {
+            throw new IllegalArgumentException("InputStream must not be null");
+        }
+        in_ = in;
+        maxPlaybackBytes_ = Math.max(0, maxPlaybackBytes);
+        if (maxPlaybackBytes_ == 0) {
+            canPlayback_ = false;
+            recording_ = false;
+        }
+    }
+
+    /**
+     * Reads up to three leading bytes to detect a UTF-8 or UTF-16 BOM. If a BOM is found, writes
+     * {@code [ianaEncoding, javaEncoding]} into {@code encoding} and consumes the BOM bytes; any
+     * non-BOM bytes read during probing are pushed back so subsequent reads return them unchanged.
+     *
+     * @param encoding two-element output array receiving {@code [IANA name, Java name]}
+     * @throws IOException if reading the underlying stream fails
+     */
+    public void detectBomEncoding(final String[] encoding) throws IOException {
+        final int b1 = in_.read();
+        if (b1 == -1) {
+            return;
+        }
+        final int b2 = in_.read();
+        if (b2 == -1) {
+            storeProbeBytes((byte) b1);
+            return;
+        }
+        if (b1 == 0xFF && b2 == 0xFE) {
+            encoding[0] = "UTF-16";
+            encoding[1] = "UnicodeLittleUnmarked";
+            return;
+        }
+        if (b1 == 0xFE && b2 == 0xFF) {
+            encoding[0] = "UTF-16";
+            encoding[1] = "UnicodeBigUnmarked";
+            return;
+        }
+        if (b1 == 0xEF && b2 == 0xBB) {
+            final int b3 = in_.read();
+            if (b3 == 0xBF) {
+                encoding[0] = "UTF-8";
+                encoding[1] = "UTF8";
+                return;
+            }
+            if (b3 == -1) {
+                storeProbeBytes((byte) b1, (byte) b2);
+            }
+            else {
+                storeProbeBytes((byte) b1, (byte) b2, (byte) b3);
+            }
+            return;
+        }
+        storeProbeBytes((byte) b1, (byte) b2);
+    }
+
+    /**
+     * Returns {@code true} if the bytes read so far can still be replayed via {@link #playback()}.
+     *
+     * @return whether playback is available
+     */
+    public boolean canPlayback() {
+        return canPlayback_;
+    }
+
+    /**
+     * Rewinds the read cursor back to the beginning of the recorded stream (immediately after any
+     * detected BOM).
+     */
+    public void playback() {
+        offset_ = pushbackEnd_;
+    }
+
+    /**
+     * Stops recording and discards the playback buffer while preserving any unread BOM-probe bytes.
+     */
+    public void clear() {
+        if (!cleared_) {
+            cleared_ = true;
+            recording_ = false;
+            canPlayback_ = false;
+            if (offset_ < length_) {
+                final int remaining = length_ - offset_;
+                pushback_ = Arrays.copyOfRange(buffer_, offset_, length_);
+                pushbackOffset_ = 0;
+                pushbackLength_ = remaining;
+            }
+            buffer_ = null;
+            length_ = 0;
+            offset_ = 0;
+        }
+    }
+
+    @Override
+    public int read() throws IOException {
+        if (pushback_ != null) {
+            if (pushbackOffset_ < pushbackLength_) {
+                return pushback_[pushbackOffset_++] & 0xFF;
+            }
+            pushback_ = null;
+        }
+        if (!cleared_ && offset_ < length_) {
+            return buffer_[offset_++] & 0xFF;
+        }
+        if (!recording_) {
+            return in_.read();
+        }
+        final int b = in_.read();
+        if (b == -1) {
+            return -1;
+        }
+        if (length_ >= maxPlaybackBytes_) {
+            disableRecording();
+            return b;
+        }
+        ensureBufferCapacity(length_ + 1);
+        buffer_[length_++] = (byte) b;
+        offset_ = length_;
+        return b;
+    }
+
+    @Override
+    public int read(final byte[] array) throws IOException {
+        return read(array, 0, array.length);
+    }
+
+    @Override
+    public int read(final byte[] array, final int off, final int len) throws IOException {
+        if (len == 0) {
+            return 0;
+        }
+        if (pushback_ != null) {
+            final int avail = pushbackLength_ - pushbackOffset_;
+            if (avail > 0) {
+                final int toCopy = Math.min(avail, len);
+                System.arraycopy(pushback_, pushbackOffset_, array, off, toCopy);
+                pushbackOffset_ += toCopy;
+                if (pushbackOffset_ >= pushbackLength_) {
+                    pushback_ = null;
+                }
+                return toCopy;
+            }
+            pushback_ = null;
+        }
+        if (!cleared_ && offset_ < length_) {
+            final int toCopy = Math.min(length_ - offset_, len);
+            System.arraycopy(buffer_, offset_, array, off, toCopy);
+            offset_ += toCopy;
+            return toCopy;
+        }
+        if (!recording_) {
+            return in_.read(array, off, len);
+        }
+        final int count = in_.read(array, off, len);
+        if (count <= 0) {
+            return count;
+        }
+        if (length_ > maxPlaybackBytes_ - count) {
+            disableRecording();
+            return count;
+        }
+        ensureBufferCapacity(length_ + count);
+        System.arraycopy(array, off, buffer_, length_, count);
+        length_ += count;
+        offset_ = length_;
+        return count;
+    }
+
+    @Override
+    public void close() throws IOException {
+        in_.close();
+    }
+
+    private void storeProbeBytes(final byte... bytes) {
+        if (!recording_ || bytes.length > maxPlaybackBytes_) {
+            pushback_ = bytes;
+            pushbackOffset_ = 0;
+            pushbackLength_ = bytes.length;
+            return;
+        }
+        ensureBufferCapacity(bytes.length);
+        System.arraycopy(bytes, 0, buffer_, 0, bytes.length);
+        length_ = bytes.length;
+        offset_ = 0;
+        pushbackEnd_ = 0;
+    }
+
+    private void disableRecording() {
+        recording_ = false;
+        canPlayback_ = false;
+        buffer_ = null;
+        length_ = 0;
+        offset_ = 0;
+    }
+
+    private void ensureBufferCapacity(final int needed) {
+        if (buffer_ == null) {
+            final int initial = Math.min(maxPlaybackBytes_, Math.max(INITIAL_BUFFER_SIZE, needed));
+            buffer_ = new byte[initial];
+            return;
+        }
+        if (needed <= buffer_.length) {
+            return;
+        }
+        final int doubled = buffer_.length > Integer.MAX_VALUE / 2 ? maxPlaybackBytes_ : buffer_.length << 1;
+        final int next = Math.min(maxPlaybackBytes_, Math.max(needed, doubled));
+        buffer_ = Arrays.copyOf(buffer_, next);
+    }
+}
