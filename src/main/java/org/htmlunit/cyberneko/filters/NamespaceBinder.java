@@ -224,15 +224,23 @@ public class NamespaceBinder extends DefaultFilter {
     protected void bindNamespaces(final QName element, final XMLAttributes attrs) {
         splitQName(element);
 
-        // First scan attributes for xmlns declarations.
+        // First scan attributes for xmlns declarations (without allocating lowercased names).
         final int attrCount = attrs != null ? attrs.getLength() : 0;
+        boolean hasColon = false;
         for (int i = 0; i < attrCount; i++) {
             final String rawname = attrs.getQName(i);
-            final String aname = rawname.toLowerCase(Locale.ROOT);
-            if (aname.startsWith("xmlns")) {
-                final int anamelen = aname.length();
-                if (anamelen == 5 || (anamelen > 5 && aname.charAt(5) == ':')) {
-                    final String prefix = anamelen == 5 ? "" : modifyName(rawname.substring(6), fNamesElems_);
+            final int colon = rawname.indexOf(':');
+            if (colon > 0 && colon < rawname.length() - 1) {
+                hasColon = true;
+            }
+            final int anamelen = rawname.length();
+            if (anamelen >= 5) {
+                final char c0 = rawname.charAt(0);
+                if ((c0 == 'x' || c0 == 'X')
+                        && (anamelen == 5 || rawname.charAt(5) == ':')
+                        && rawname.regionMatches(true, 0, "xmlns", 0, 5)) {
+                    final String prefix = anamelen == 5 ? ""
+                            : modifyName(rawname.substring(6), fNamesElems_);
                     String uri = attrs.getValue(i);
                     if (uri == null || uri.isEmpty()) {
                         uri = null;
@@ -270,18 +278,20 @@ public class NamespaceBinder extends DefaultFilter {
             }
         }
 
-        // Bind prefixed attributes.
-        for (int i = 0; i < attrCount; i++) {
-            final String rawname = attrs.getQName(i);
-            final int colon = rawname.indexOf(':');
-            if (colon > 0 && colon < rawname.length() - 1) {
-                final String prefix = rawname.substring(0, colon);
-                final String localpart = rawname.substring(colon + 1);
-                if (!"xmlns".equalsIgnoreCase(prefix)) {
-                    final String uri = fNamespaceContext_.getURI(prefix);
-                    if (uri != null) {
-                        fQName_.setValues(prefix, localpart, rawname, uri);
-                        attrs.setName(i, fQName_);
+        // Bind prefixed attributes (skipped entirely in the common no-colon case).
+        if (hasColon) {
+            for (int i = 0; i < attrCount; i++) {
+                final String rawname = attrs.getQName(i);
+                final int colon = rawname.indexOf(':');
+                if (colon > 0 && colon < rawname.length() - 1) {
+                    final String prefix = rawname.substring(0, colon);
+                    final String localpart = rawname.substring(colon + 1);
+                    if (!"xmlns".equalsIgnoreCase(prefix)) {
+                        final String uri = fNamespaceContext_.getURI(prefix);
+                        if (uri != null) {
+                            fQName_.setValues(prefix, localpart, rawname, uri);
+                            attrs.setName(i, fQName_);
+                        }
                     }
                 }
             }
@@ -297,7 +307,7 @@ public class NamespaceBinder extends DefaultFilter {
         if (colon > 0) {
             qname.setValues(raw.substring(0, colon), raw.substring(colon + 1), raw, qname.getUri());
         }
-        else {
+        else if (qname.getPrefix() != null || !raw.equals(qname.getLocalpart())) {
             qname.setValues(null, raw, raw, qname.getUri());
         }
     }
@@ -319,7 +329,11 @@ public class NamespaceBinder extends DefaultFilter {
 
         @Override
         public String getURI(final String prefix) {
-            for (int i = fLevels_[fTop_] - 1; i >= 0; i--) {
+            final int end = fLevels_[fTop_];
+            if (end == 2 && prefix.isEmpty()) {
+                return null;
+            }
+            for (int i = end - 1; i >= 0; i--) {
                 if (fEntries_[i].prefix_.equals(prefix)) {
                     return fEntries_[i].uri_;
                 }
@@ -363,7 +377,10 @@ public class NamespaceBinder extends DefaultFilter {
         public void popContext() {
             if (fTop_ > 0) {
                 final int newEnd = fLevels_[fTop_ - 1];
-                Arrays.fill(fEntries_, newEnd, fLevels_[fTop_], null);
+                final int oldEnd = fLevels_[fTop_];
+                if (oldEnd > newEnd) {
+                    Arrays.fill(fEntries_, newEnd, oldEnd, null);
+                }
                 fTop_--;
             }
         }

@@ -80,6 +80,7 @@ public class AbstractDOMParser extends AbstractXMLDocumentParser {
 
     private XMLLocator locator_;
     private boolean prevErrorChecking_;
+    private java.lang.reflect.Constructor<? extends DocumentImpl> fDocumentConstructor_;
 
     protected AbstractDOMParser(final XMLParserConfiguration config,
             final Class<? extends DocumentImpl> documentClass) {
@@ -92,6 +93,12 @@ public class AbstractDOMParser extends AbstractXMLDocumentParser {
 
     protected void setDocumentClass(final Class<? extends DocumentImpl> documentClass) {
         fDocumentClass = documentClass != null ? documentClass : DocumentImpl.class;
+        try {
+            fDocumentConstructor_ = fDocumentClass.getDeclaredConstructor();
+        }
+        catch (final NoSuchMethodException ignored) {
+            fDocumentConstructor_ = null;
+        }
     }
 
     public Document getDocument() {
@@ -121,7 +128,11 @@ public class AbstractDOMParser extends AbstractXMLDocumentParser {
             final NamespaceContext namespaceContext, final Augmentations augs) throws XNIException {
         locator_ = locator;
         try {
-            fDocumentImpl = fDocumentClass.getDeclaredConstructor().newInstance();
+            if (fDocumentConstructor_ == null
+                    || fDocumentConstructor_.getDeclaringClass() != fDocumentClass) {
+                fDocumentConstructor_ = fDocumentClass.getDeclaredConstructor();
+            }
+            fDocumentImpl = fDocumentConstructor_.newInstance();
         }
         catch (final InstantiationException | IllegalAccessException
                 | InvocationTargetException | NoSuchMethodException e) {

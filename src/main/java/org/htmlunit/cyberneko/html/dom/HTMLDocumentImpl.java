@@ -201,62 +201,90 @@ public class HTMLDocumentImpl extends DocumentImpl implements HTMLDocument {
 
     @Override
     public Element createElement(final String tagName) throws DOMException {
-        // Direct JDK 21 switch dispatch eliminates reflection & varargs allocation.
-        return switch (toUpperAscii(tagName)) {
-            case "A" -> new HTMLAnchorElementImpl(this, tagName);
-            case "APPLET" -> new HTMLAppletElementImpl(this, tagName);
-            case "AREA" -> new HTMLAreaElementImpl(this, tagName);
-            case "BASE" -> new HTMLBaseElementImpl(this, tagName);
-            case "BASEFONT" -> new HTMLBaseFontElementImpl(this, tagName);
-            case "BLOCKQUOTE", "Q" -> new HTMLQuoteElementImpl(this, tagName);
-            case "BODY" -> new HTMLBodyElementImpl(this, tagName);
-            case "BR" -> new HTMLBRElementImpl(this, tagName);
-            case "BUTTON" -> new HTMLButtonElementImpl(this, tagName);
-            case "CAPTION" -> new HTMLTableCaptionElementImpl(this, tagName);
-            case "COL", "COLGROUP" -> new HTMLTableColElementImpl(this, tagName);
-            case "DEL", "INS" -> new HTMLModElementImpl(this, tagName);
-            case "DIR" -> new HTMLDirectoryElementImpl(this, tagName);
-            case "DIV" -> new HTMLDivElementImpl(this, tagName);
-            case "DL" -> new HTMLDListElementImpl(this, tagName);
-            case "FIELDSET" -> new HTMLFieldSetElementImpl(this, tagName);
-            case "FONT" -> new HTMLFontElementImpl(this, tagName);
-            case "FORM" -> new HTMLFormElementImpl(this, tagName);
-            case "FRAME" -> new HTMLFrameElementImpl(this, tagName);
-            case "FRAMESET" -> new HTMLFrameSetElementImpl(this, tagName);
-            case "H1", "H2", "H3", "H4", "H5", "H6" -> new HTMLHeadingElementImpl(this, tagName);
-            case "HEAD" -> new HTMLHeadElementImpl(this, tagName);
-            case "HR" -> new HTMLHRElementImpl(this, tagName);
-            case "HTML" -> new HTMLHtmlElementImpl(this, tagName);
-            case "IFRAME" -> new HTMLIFrameElementImpl(this, tagName);
-            case "IMG" -> new HTMLImageElementImpl(this, tagName);
-            case "INPUT" -> new HTMLInputElementImpl(this, tagName);
-            case "ISINDEX" -> new HTMLIsIndexElementImpl(this, tagName);
-            case "LABEL" -> new HTMLLabelElementImpl(this, tagName);
-            case "LEGEND" -> new HTMLLegendElementImpl(this, tagName);
-            case "LI" -> new HTMLLIElementImpl(this, tagName);
-            case "LINK" -> new HTMLLinkElementImpl(this, tagName);
-            case "MAP" -> new HTMLMapElementImpl(this, tagName);
-            case "MENU" -> new HTMLMenuElementImpl(this, tagName);
-            case "META" -> new HTMLMetaElementImpl(this, tagName);
-            case "OBJECT" -> new HTMLObjectElementImpl(this, tagName);
-            case "OL" -> new HTMLOListElementImpl(this, tagName);
-            case "OPTGROUP" -> new HTMLOptGroupElementImpl(this, tagName);
-            case "OPTION" -> new HTMLOptionElementImpl(this, tagName);
-            case "P" -> new HTMLParagraphElementImpl(this, tagName);
-            case "PARAM" -> new HTMLParamElementImpl(this, tagName);
-            case "PRE" -> new HTMLPreElementImpl(this, tagName);
-            case "SCRIPT" -> new HTMLScriptElementImpl(this, tagName);
-            case "SELECT" -> new HTMLSelectElementImpl(this, tagName);
-            case "STYLE" -> new HTMLStyleElementImpl(this, tagName);
-            case "TABLE" -> new HTMLTableElementImpl(this, tagName);
-            case "TBODY", "TFOOT", "THEAD" -> new HTMLTableSectionElementImpl(this, tagName);
-            case "TD", "TH" -> new HTMLTableCellElementImpl(this, tagName);
-            case "TEXTAREA" -> new HTMLTextAreaElementImpl(this, tagName);
-            case "TITLE" -> new HTMLTitleElementImpl(this, tagName);
-            case "TR" -> new HTMLTableRowElementImpl(this, tagName);
-            case "UL" -> new HTMLUListElementImpl(this, tagName);
-            default -> new HTMLElementImpl(this, tagName);
+        return createElementByKey(tagName, tagName);
+    }
+
+    private Element createElementByKey(final String key, final String tagName) {
+        // Direct JDK 21 switch dispatch eliminates reflection, varargs, and ASCII case conversion
+        // allocations for standard lowercase and uppercase HTML tag names.
+        return switch (key) {
+            case "a", "A" -> new HTMLAnchorElementImpl(this, tagName);
+            case "applet", "APPLET" -> new HTMLAppletElementImpl(this, tagName);
+            case "area", "AREA" -> new HTMLAreaElementImpl(this, tagName);
+            case "base", "BASE" -> new HTMLBaseElementImpl(this, tagName);
+            case "basefont", "BASEFONT" -> new HTMLBaseFontElementImpl(this, tagName);
+            case "blockquote", "BLOCKQUOTE", "q", "Q" -> new HTMLQuoteElementImpl(this, tagName);
+            case "body", "BODY" -> new HTMLBodyElementImpl(this, tagName);
+            case "br", "BR" -> new HTMLBRElementImpl(this, tagName);
+            case "button", "BUTTON" -> new HTMLButtonElementImpl(this, tagName);
+            case "caption", "CAPTION" -> new HTMLTableCaptionElementImpl(this, tagName);
+            case "col", "COL", "colgroup", "COLGROUP" -> new HTMLTableColElementImpl(this, tagName);
+            case "del", "DEL", "ins", "INS" -> new HTMLModElementImpl(this, tagName);
+            case "dir", "DIR" -> new HTMLDirectoryElementImpl(this, tagName);
+            case "div", "DIV" -> new HTMLDivElementImpl(this, tagName);
+            case "dl", "DL" -> new HTMLDListElementImpl(this, tagName);
+            case "fieldset", "FIELDSET" -> new HTMLFieldSetElementImpl(this, tagName);
+            case "font", "FONT" -> new HTMLFontElementImpl(this, tagName);
+            case "form", "FORM" -> new HTMLFormElementImpl(this, tagName);
+            case "frame", "FRAME" -> new HTMLFrameElementImpl(this, tagName);
+            case "frameset", "FRAMESET" -> new HTMLFrameSetElementImpl(this, tagName);
+            case "h1", "H1", "h2", "H2", "h3", "H3", "h4", "H4", "h5", "H5", "h6", "H6" ->
+                new HTMLHeadingElementImpl(this, tagName);
+            case "head", "HEAD" -> new HTMLHeadElementImpl(this, tagName);
+            case "hr", "HR" -> new HTMLHRElementImpl(this, tagName);
+            case "html", "HTML" -> new HTMLHtmlElementImpl(this, tagName);
+            case "iframe", "IFRAME" -> new HTMLIFrameElementImpl(this, tagName);
+            case "img", "IMG" -> new HTMLImageElementImpl(this, tagName);
+            case "input", "INPUT" -> new HTMLInputElementImpl(this, tagName);
+            case "isindex", "ISINDEX" -> new HTMLIsIndexElementImpl(this, tagName);
+            case "label", "LABEL" -> new HTMLLabelElementImpl(this, tagName);
+            case "legend", "LEGEND" -> new HTMLLegendElementImpl(this, tagName);
+            case "li", "LI" -> new HTMLLIElementImpl(this, tagName);
+            case "link", "LINK" -> new HTMLLinkElementImpl(this, tagName);
+            case "map", "MAP" -> new HTMLMapElementImpl(this, tagName);
+            case "menu", "MENU" -> new HTMLMenuElementImpl(this, tagName);
+            case "meta", "META" -> new HTMLMetaElementImpl(this, tagName);
+            case "object", "OBJECT" -> new HTMLObjectElementImpl(this, tagName);
+            case "ol", "OL" -> new HTMLOListElementImpl(this, tagName);
+            case "optgroup", "OPTGROUP" -> new HTMLOptGroupElementImpl(this, tagName);
+            case "option", "OPTION" -> new HTMLOptionElementImpl(this, tagName);
+            case "p", "P" -> new HTMLParagraphElementImpl(this, tagName);
+            case "param", "PARAM" -> new HTMLParamElementImpl(this, tagName);
+            case "pre", "PRE" -> new HTMLPreElementImpl(this, tagName);
+            case "script", "SCRIPT" -> new HTMLScriptElementImpl(this, tagName);
+            case "select", "SELECT" -> new HTMLSelectElementImpl(this, tagName);
+            case "style", "STYLE" -> new HTMLStyleElementImpl(this, tagName);
+            case "table", "TABLE" -> new HTMLTableElementImpl(this, tagName);
+            case "tbody", "TBODY", "tfoot", "TFOOT", "thead", "THEAD" ->
+                new HTMLTableSectionElementImpl(this, tagName);
+            case "td", "TD", "th", "TH" -> new HTMLTableCellElementImpl(this, tagName);
+            case "textarea", "TEXTAREA" -> new HTMLTextAreaElementImpl(this, tagName);
+            case "title", "TITLE" -> new HTMLTitleElementImpl(this, tagName);
+            case "tr", "TR" -> new HTMLTableRowElementImpl(this, tagName);
+            case "ul", "UL" -> new HTMLUListElementImpl(this, tagName);
+            default -> hasMixedCase(key)
+                    ? createElementByKey(toUpperAscii(key), tagName)
+                    : new HTMLElementImpl(this, tagName);
         };
+    }
+
+    private static boolean hasMixedCase(final String s) {
+        final int len = s.length();
+        boolean hasLower = false;
+        boolean hasUpper = false;
+        for (int i = 0; i < len; i++) {
+            final char c = s.charAt(i);
+            if (c >= 'a' && c <= 'z') {
+                hasLower = true;
+            }
+            else if (c >= 'A' && c <= 'Z') {
+                hasUpper = true;
+            }
+            if (hasLower && hasUpper) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override

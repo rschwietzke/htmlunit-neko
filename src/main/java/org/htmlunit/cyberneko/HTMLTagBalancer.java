@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 
 import org.htmlunit.cyberneko.HTMLElements.Element;
+import org.htmlunit.cyberneko.filters.NamespaceBinder;
 import org.htmlunit.cyberneko.xerces.util.XMLAttributesImpl;
 import org.htmlunit.cyberneko.xerces.xni.Augmentations;
 import org.htmlunit.cyberneko.xerces.xni.NamespaceContext;
@@ -116,6 +117,28 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         HTMLElements.XMP, HTMLElements.STYLE, HTMLElements.PLAINTEXT
     };
 
+    private static final Info[] CACHED_INFO_LOWER_XHTML = new Info[HTMLElements.UNKNOWN];
+    private static final Info[] CACHED_INFO_LOWER_NULL = new Info[HTMLElements.UNKNOWN];
+    private static final Info[] CACHED_INFO_UPPER_XHTML = new Info[HTMLElements.UNKNOWN];
+    private static final Info[] CACHED_INFO_UPPER_NULL = new Info[HTMLElements.UNKNOWN];
+
+    static {
+        final Element[] defaults = HTMLElements.defaultElementsByCode();
+        for (int code = 0; code < HTMLElements.UNKNOWN; code++) {
+            final Element el = defaults[code];
+            if (el != null && el.lowercaseName != null && !el.lowercaseName.isEmpty()) {
+                CACHED_INFO_LOWER_XHTML[code] = new Info(el,
+                        new QName(null, el.lowercaseName, el.lowercaseName, NamespaceBinder.XHTML_1_0_URI));
+                CACHED_INFO_LOWER_NULL[code] = new Info(el,
+                        new QName(null, el.lowercaseName, el.lowercaseName, null));
+                CACHED_INFO_UPPER_XHTML[code] = new Info(el,
+                        new QName(null, el.name, el.name, NamespaceBinder.XHTML_1_0_URI));
+                CACHED_INFO_UPPER_NULL[code] = new Info(el,
+                        new QName(null, el.name, el.name, null));
+            }
+        }
+    }
+
     // ---- protected fields matching api_spec ----
     protected boolean fNamespaces;
     protected boolean fAugmentations;
@@ -129,7 +152,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
     protected HTMLErrorReporter fErrorReporter;
 
     protected final InfoStackWithOpenCounters fElementStack = new InfoStackWithOpenCounters(16);
-    protected final InfoStack fFormattingStack = new InfoStack(8);
+    protected final InfoStack fFormattingStack = new InfoStack(4);
 
     protected boolean fSeenAnything;
     protected boolean fSeenDoctype;
@@ -184,10 +207,9 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
     private boolean fForcedStartElement_;
     private boolean fForcedEndElement_;
 
-    /** Reusable scratch list for adoption / reopening formatting elements. */
-    private final List<ElementEntry> fRemovedElements_ = new ArrayList<>(8);
-    private final List<Info> fReopenList_ = new ArrayList<>(8);
-    private final List<Info> fPendingReopen_ = new ArrayList<>(8);
+    /** Lazily allocated scratch lists for adoption / reopening formatting elements. */
+    private List<Info> fReopenList_;
+    private List<Info> fPendingReopen_;
 
     /** Package-private constructor wired by {@link HTMLConfiguration}. */
     HTMLTagBalancer(final HTMLConfiguration htmlConfiguration) {
@@ -228,12 +250,12 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
 
     @Override
     public String[] getRecognizedFeatures() {
-        return RECOGNIZED_FEATURES.clone();
+        return RECOGNIZED_FEATURES;
     }
 
     @Override
     public String[] getRecognizedProperties() {
-        return RECOGNIZED_PROPERTIES.clone();
+        return RECOGNIZED_PROPERTIES;
     }
 
     @Override
@@ -276,9 +298,12 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         if (fAfterHeadEntries_ != null) {
             fAfterHeadEntries_.clear();
         }
-        fRemovedElements_.clear();
-        fReopenList_.clear();
-        fPendingReopen_.clear();
+        if (fReopenList_ != null) {
+            fReopenList_.clear();
+        }
+        if (fPendingReopen_ != null) {
+            fPendingReopen_.clear();
+        }
 
         fSeenAnything = false;
         fSeenDoctype = false;
@@ -614,7 +639,9 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
 
         fLostText_.clear();
         fFormattingStack.clear();
-        fPendingReopen_.clear();
+        if (fPendingReopen_ != null) {
+            fPendingReopen_.clear();
+        }
 
         if (fDocumentHandler_ != null) {
             fDocumentHandler_.endDocument(augs);
@@ -744,7 +771,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                     notifyIgnoredStart(elem, attrs, augs);
                     return;
                 }
-                fElementStack.push(new Info(element, elem, attrs));
+                fElementStack.push(createInfo(element, elem, attrs));
                 callStartElement(elem, attrs, augs);
                 if (element.isFormatting() && fFormattingStack.length < fMaxAdoptionDepth_) {
                     fFormattingStack.push(new Info(element, elem, attrs));
@@ -1097,7 +1124,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         }
 
         // Flush any lazily deferred formatting elements before opening a new element.
-        if (!isForced && !fPendingReopen_.isEmpty()) {
+        if (!isForced && fPendingReopen_ != null && !fPendingReopen_.isEmpty()) {
             flushPendingReopen();
         }
 
@@ -1654,7 +1681,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         }
         fSeenAnything = true;
 
-        if (!fPendingReopen_.isEmpty()) {
+        if (fPendingReopen_ != null && !fPendingReopen_.isEmpty()) {
             flushPendingReopen();
         }
 
@@ -1701,7 +1728,9 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                 || newElement.code == HTMLElements.TFOOT || newElement.code == HTMLElements.CAPTION)) {
             return false;
         }
-        fReopenList_.clear();
+        if (fReopenList_ != null) {
+            fReopenList_.clear();
+        }
         for (int i = fFormattingStack.length - 1; i >= 0; i--) {
             final Info info = fFormattingStack.data[i];
             if (info == null) {
@@ -1710,9 +1739,12 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
             if (fElementStack.isOpen(info.element.code)) {
                 break;
             }
+            if (fReopenList_ == null) {
+                fReopenList_ = new ArrayList<>(8);
+            }
             fReopenList_.add(info);
         }
-        if (fReopenList_.isEmpty()) {
+        if (fReopenList_ == null || fReopenList_.isEmpty()) {
             return false;
         }
         for (int i = fReopenList_.size() - 1; i >= 0; i--) {
@@ -1799,7 +1831,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
     // ---- internal balancing helpers ----
 
     private void flushPendingReopen() {
-        if (fPendingReopen_.isEmpty()) {
+        if (fPendingReopen_ == null || fPendingReopen_.isEmpty()) {
             return;
         }
         final int count = fPendingReopen_.size();
@@ -1814,6 +1846,9 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
     }
 
     private boolean consumePendingReopen(final short elemCode) {
+        if (fPendingReopen_ == null || fPendingReopen_.isEmpty()) {
+            return false;
+        }
         for (int i = fPendingReopen_.size() - 1; i >= 0; i--) {
             if (fPendingReopen_.get(i).element.code == elemCode) {
                 fPendingReopen_.remove(i);
@@ -1834,8 +1869,41 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
 
     private void pushAndEmitStart(final Element element, final QName elem,
             final XMLAttributes attrs, final Augmentations augs) {
-        fElementStack.push(new Info(element, elem, attrs));
+        fElementStack.push(createInfo(element, elem, attrs));
         callStartElement(elem, attrs, augs);
+    }
+
+    private Info createInfo(final Element element, final QName elem, final XMLAttributes attrs) {
+        final boolean needAttrs = attrs != null && attrs.getLength() > 0
+                && (element.isFormatting()
+                        || element.code == HTMLElements.A
+                        || element.code == HTMLElements.NOBR
+                        || fElementStack.isOpen(HTMLElements.A)
+                        || fElementStack.isOpen(HTMLElements.NOBR));
+        if (!needAttrs && element.code >= 0 && element.code < HTMLElements.UNKNOWN
+                && elem.getPrefix() == null) {
+            final String uri = elem.getUri();
+            final String raw = elem.getRawname();
+            final Info candidate;
+            if (NamespaceBinder.XHTML_1_0_URI.equals(uri)) {
+                candidate = raw.equals(element.lowercaseName)
+                        ? CACHED_INFO_LOWER_XHTML[element.code]
+                        : raw.equals(element.name) ? CACHED_INFO_UPPER_XHTML[element.code] : null;
+            }
+            else if (uri == null) {
+                candidate = raw.equals(element.lowercaseName)
+                        ? CACHED_INFO_LOWER_NULL[element.code]
+                        : raw.equals(element.name) ? CACHED_INFO_UPPER_NULL[element.code] : null;
+            }
+            else {
+                candidate = null;
+            }
+            if (candidate != null && candidate.element == element
+                    && candidate.qname.getLocalpart().equals(elem.getLocalpart())) {
+                return candidate;
+            }
+        }
+        return new Info(element, elem, needAttrs ? attrs : null);
     }
 
     private void forceStartHtml() {
@@ -2166,14 +2234,18 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         }
 
         // Save intervening elements (for a/nobr un-nesting, include blocks like <div>).
-        fReopenList_.clear();
+        if (fReopenList_ != null) {
+            fReopenList_.clear();
+        }
         for (int i = fElementStack.length - 1; i > matchIdx; i--) {
             final Info top = fElementStack.pop();
             final boolean isBarrier = top.element.code != HTMLElements.TEMPLATE
                     && !(inSvg && top.element.code == HTMLElements.HTML)
                     && isAdoptionBarrier(top.element.code);
             if (isStart && !inSvg && isBarrier) {
-                fReopenList_.clear();
+                if (fReopenList_ != null) {
+                    fReopenList_.clear();
+                }
             }
             else if ((isStart && !isBarrier && (top.element.isBlock()
                     || top.element.isFormatting()
@@ -2184,6 +2256,9 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                     || (inSvg && (top.element.code == HTMLElements.UNKNOWN
                             || top.element.code == HTMLElements.HTML))))
                     || (!isStart && (top.element.isInline() || top.element.isFormatting()))) {
+                if (fReopenList_ == null) {
+                    fReopenList_ = new ArrayList<>(8);
+                }
                 fReopenList_.add(top);
             }
             callEndElement(top.qname, synthesizedAugs());
@@ -2197,7 +2272,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         // Reopen intervening elements in original order (capped by max adoption depth).
         // For formatting end tags, defer reopening lazily so immediately closing the inner tag (<b><i>x</b></i>)
         // does not emit an empty element pair.
-        final int reopenCount = Math.min(fReopenList_.size(), fMaxAdoptionDepth_);
+        final int reopenCount = fReopenList_ != null ? Math.min(fReopenList_.size(), fMaxAdoptionDepth_) : 0;
         if (isStart) {
             for (int i = reopenCount - 1; i >= 0; i--) {
                 final Info saved = fReopenList_.get(i);
@@ -2207,18 +2282,23 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                 }
             }
         }
-        else {
+        else if (reopenCount > 0) {
+            if (fPendingReopen_ == null) {
+                fPendingReopen_ = new ArrayList<>(8);
+            }
             for (int i = reopenCount - 1; i >= 0; i--) {
                 fPendingReopen_.add(fReopenList_.get(i));
             }
         }
-        if (isStart && !fReopenList_.isEmpty()) {
+        if (isStart && reopenCount > 0) {
             // Re-open clone of original <a>/<nobr> inside the innermost reopened element.
             final XMLAttributes cloneAttrs = target.attributes != null ? target.attributes : EMPTY_ATTRS;
             callStartElement(target.qname, cloneAttrs, synthesizedAugs());
             callEndElement(target.qname, synthesizedAugs());
         }
-        fReopenList_.clear();
+        if (fReopenList_ != null) {
+            fReopenList_.clear();
+        }
     }
 
     private void popOne(final Augmentations augs) {

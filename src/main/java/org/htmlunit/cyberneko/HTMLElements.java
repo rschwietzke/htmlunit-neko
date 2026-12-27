@@ -203,188 +203,247 @@ public class HTMLElements implements HTMLElementsProvider {
     };
 
     /** Fallback sentinel representing unknown elements. */
-    public final Element NO_SUCH_ELEMENT = new Element(UNKNOWN, "", Element.CONTAINER,
-            new short[] {BODY, HEAD}, null);
+    private static final Element DEFAULT_NO_SUCH_ELEMENT;
 
-    /** Fast lookup map keyed by lowercase element name. */
-    FastHashMap<String, Element> elementsByName_ = new FastHashMap<>(256, 0.5f);
+    /** Shared immutable default lookup map keyed by lowercase element name. */
+    private static final FastHashMap<String, Element> DEFAULT_BY_NAME;
 
-    /** Flat element array indexed by element code. */
-    private final Element[] elementsByCode_ = new Element[ELEMENT_COUNT];
+    /** Shared immutable default element array indexed by element code. */
+    private static final Element[] DEFAULT_BY_CODE;
+
+    static {
+        final Element[] byCode = new Element[ELEMENT_COUNT];
+        final FastHashMap<String, Element> byName = new FastHashMap<>(256, 0.5f);
+        DEFAULT_NO_SUCH_ELEMENT = new Element(UNKNOWN, "", Element.CONTAINER,
+                new short[] {BODY, HEAD}, null);
+        initDefaultElements(byCode, byName, DEFAULT_NO_SUCH_ELEMENT);
+        DEFAULT_BY_CODE = byCode;
+        DEFAULT_BY_NAME = byName;
+    }
+
+    /** Fallback sentinel representing unknown elements. */
+    public final Element NO_SUCH_ELEMENT = DEFAULT_NO_SUCH_ELEMENT;
+
+    /** Fast lookup map keyed by lowercase element name (shared read-only until mutated). */
+    FastHashMap<String, Element> elementsByName_;
+
+    /** Flat element array indexed by element code (shared read-only until mutated). */
+    private Element[] elementsByCode_;
+
+    /** True while this instance aliases the shared immutable default catalog. */
+    private boolean shared_;
 
     /**
-     * Initializes the standard HTML element metadata catalog and precomputes bitsets.
+     * Creates a catalog aliasing the shared immutable standard HTML element definitions.
+     * Calling {@link #setElement(Element)} triggers a copy-on-write detach so the shared
+     * defaults remain safe across threads and parser instances.
      */
     public HTMLElements() {
+        elementsByName_ = DEFAULT_BY_NAME;
+        elementsByCode_ = DEFAULT_BY_CODE;
+        shared_ = true;
+    }
+
+    /**
+     * Package-private accessor for the shared immutable default element table.
+     *
+     * @return immutable default element array indexed by element code
+     */
+    static Element[] defaultElementsByCode() {
+        return DEFAULT_BY_CODE;
+    }
+
+    private static void registerDefault(final Element[] byCode,
+            final FastHashMap<String, Element> byName, final Element element) {
+        if (element.code >= 0 && element.code < byCode.length) {
+            byCode[element.code] = element;
+        }
+        if (element.lowercaseName != null && !element.lowercaseName.isEmpty()) {
+            byName.put(element.lowercaseName, element);
+        }
+    }
+
+    private static void initDefaultElements(final Element[] byCode,
+            final FastHashMap<String, Element> byName, final Element noSuchElement) {
         final int inlineFmt = Element.INLINE | Element.FORMATTING;
         final int inlineContainer = Element.INLINE;
         final int block = Element.BLOCK;
         final int blockSpecial = Element.BLOCK | Element.HTML5_SPECIAL;
-        final int empty = Element.EMPTY;
         final int emptySpecial = Element.EMPTY | Element.HTML5_SPECIAL;
         final int container = Element.CONTAINER;
         final int special = Element.SPECIAL;
         final int scriptSupp = Element.SCRIPT_SUPPORTING;
 
-        setElement(new Element(A, "A", inlineFmt, BODY, new short[] {A}));
-        setElement(new Element(ABBR, "ABBR", inlineContainer, BODY, null));
-        setElement(new Element(ACRONYM, "ACRONYM", inlineContainer, BODY, null));
-        setElement(new Element(ADDRESS, "ADDRESS", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(APPLET, "APPLET", inlineContainer | Element.HTML5_SPECIAL, BODY, null));
-        setElement(new Element(AREA, "AREA", emptySpecial, BODY, null));
-        setElement(new Element(ARTICLE, "ARTICLE", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(ASIDE, "ASIDE", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(AUDIO, "AUDIO", container, BODY, null));
-        setElement(new Element(B, "B", inlineFmt, BODY, null));
-        setElement(new Element(BASE, "BASE", emptySpecial, HEAD, null));
-        setElement(new Element(BASEFONT, "BASEFONT", emptySpecial, HEAD, null));
-        setElement(new Element(BDI, "BDI", inlineContainer, BODY, null));
-        setElement(new Element(BDO, "BDO", inlineContainer, BODY, null));
-        setElement(new Element(BGSOUND, "BGSOUND", emptySpecial, HEAD, null));
-        setElement(new Element(BIG, "BIG", inlineFmt, BODY, null));
-        setElement(new Element(BLOCKQUOTE, "BLOCKQUOTE", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(BODY, "BODY", container | Element.HTML5_SPECIAL, HTML, CLOSES_HEAD_CONTENT));
-        setElement(new Element(BR, "BR", emptySpecial, BODY, null));
-        setElement(new Element(BUTTON, "BUTTON", Element.INLINE | Element.HTML5_SPECIAL, BODY, null));
-        setElement(new Element(CANVAS, "CANVAS", container, BODY, null));
-        setElement(new Element(CAPTION, "CAPTION", Element.INLINE | Element.HTML5_SPECIAL, TABLE,
+        registerDefault(byCode, byName, new Element(A, "A", inlineFmt, BODY, new short[] {A}));
+        registerDefault(byCode, byName, new Element(ABBR, "ABBR", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(ACRONYM, "ACRONYM", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(ADDRESS, "ADDRESS", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName,
+                new Element(APPLET, "APPLET", inlineContainer | Element.HTML5_SPECIAL, BODY, null));
+        registerDefault(byCode, byName, new Element(AREA, "AREA", emptySpecial, BODY, null));
+        registerDefault(byCode, byName, new Element(ARTICLE, "ARTICLE", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(ASIDE, "ASIDE", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(AUDIO, "AUDIO", container, BODY, null));
+        registerDefault(byCode, byName, new Element(B, "B", inlineFmt, BODY, null));
+        registerDefault(byCode, byName, new Element(BASE, "BASE", emptySpecial, HEAD, null));
+        registerDefault(byCode, byName, new Element(BASEFONT, "BASEFONT", emptySpecial, HEAD, null));
+        registerDefault(byCode, byName, new Element(BDI, "BDI", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(BDO, "BDO", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(BGSOUND, "BGSOUND", emptySpecial, HEAD, null));
+        registerDefault(byCode, byName, new Element(BIG, "BIG", inlineFmt, BODY, null));
+        registerDefault(byCode, byName, new Element(BLOCKQUOTE, "BLOCKQUOTE", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName,
+                new Element(BODY, "BODY", container | Element.HTML5_SPECIAL, HTML, CLOSES_HEAD_CONTENT));
+        registerDefault(byCode, byName, new Element(BR, "BR", emptySpecial, BODY, null));
+        registerDefault(byCode, byName,
+                new Element(BUTTON, "BUTTON", Element.INLINE | Element.HTML5_SPECIAL, BODY, null));
+        registerDefault(byCode, byName, new Element(CANVAS, "CANVAS", container, BODY, null));
+        registerDefault(byCode, byName, new Element(CAPTION, "CAPTION", Element.INLINE | Element.HTML5_SPECIAL, TABLE,
                 TABLE, CLOSES_TABLE_SECTION));
-        setElement(new Element(CENTER, "CENTER", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(CITE, "CITE", inlineContainer, BODY, null));
-        setElement(new Element(CODE, "CODE", inlineFmt, BODY, null));
-        setElement(new Element(COL, "COL", emptySpecial, COLGROUP, TABLE, null));
-        setElement(new Element(COLGROUP, "COLGROUP", container | Element.HTML5_SPECIAL, TABLE,
+        registerDefault(byCode, byName, new Element(CENTER, "CENTER", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(CITE, "CITE", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(CODE, "CODE", inlineFmt, BODY, null));
+        registerDefault(byCode, byName, new Element(COL, "COL", emptySpecial, COLGROUP, TABLE, null));
+        registerDefault(byCode, byName, new Element(COLGROUP, "COLGROUP", container | Element.HTML5_SPECIAL, TABLE,
                 TABLE, new short[] {COLGROUP, CAPTION, THEAD, TBODY, TFOOT, TR, TD, TH}));
-        setElement(new Element(DATA, "DATA", inlineContainer, BODY, null));
-        setElement(new Element(DATALIST, "DATALIST", container, BODY, null));
-        setElement(new Element(DD, "DD", blockSpecial, BODY, CLOSES_DD_DT));
-        setElement(new Element(DEL, "DEL", inlineContainer, BODY, null));
-        setElement(new Element(DETAILS, "DETAILS", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(DFN, "DFN", inlineContainer, BODY, null));
-        setElement(new Element(DIALOG, "DIALOG", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(DIR, "DIR", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(DIV, "DIV", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(DL, "DL", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(DT, "DT", blockSpecial, BODY, CLOSES_DD_DT));
-        setElement(new Element(EM, "EM", inlineFmt, BODY, null));
-        setElement(new Element(EMBED, "EMBED", emptySpecial, BODY, null));
-        setElement(new Element(FIELDSET, "FIELDSET", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(FIGCAPTION, "FIGCAPTION", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(FIGURE, "FIGURE", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(FONT, "FONT", inlineFmt, BODY, null));
-        setElement(new Element(FOOTER, "FOOTER", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(FORM, "FORM", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(FRAME, "FRAME", emptySpecial, FRAMESET, null));
-        setElement(new Element(FRAMESET, "FRAMESET", container | Element.HTML5_SPECIAL, HTML, CLOSES_HEAD_CONTENT));
-        setElement(new Element(H1, "H1", blockSpecial, BODY, CLOSES_HEADING));
-        setElement(new Element(H2, "H2", blockSpecial, BODY, CLOSES_HEADING));
-        setElement(new Element(H3, "H3", blockSpecial, BODY, CLOSES_HEADING));
-        setElement(new Element(H4, "H4", blockSpecial, BODY, CLOSES_HEADING));
-        setElement(new Element(H5, "H5", blockSpecial, BODY, CLOSES_HEADING));
-        setElement(new Element(H6, "H6", blockSpecial, BODY, CLOSES_HEADING));
-        setElement(new Element(HEAD, "HEAD", Element.HTML5_SPECIAL, HTML, null));
-        setElement(new Element(HEADER, "HEADER", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(HGROUP, "HGROUP", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(HR, "HR", emptySpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(HTML, "HTML", Element.HTML5_SPECIAL, (short) -1, null));
-        setElement(new Element(I, "I", inlineFmt, BODY, null));
-        setElement(new Element(IFRAME, "IFRAME", special | Element.HTML5_SPECIAL, BODY, null));
-        setElement(new Element(IMAGE, "IMAGE", emptySpecial, BODY, null));
-        setElement(new Element(IMG, "IMG", emptySpecial, BODY, null));
-        setElement(new Element(INPUT, "INPUT", emptySpecial, BODY, null));
-        setElement(new Element(INS, "INS", inlineContainer, BODY, null));
-        setElement(new Element(KBD, "KBD", inlineContainer, BODY, null));
-        setElement(new Element(KEYGEN, "KEYGEN", emptySpecial, BODY, null));
-        setElement(new Element(LABEL, "LABEL", inlineContainer, BODY, null));
-        setElement(new Element(LEGEND, "LEGEND", inlineContainer, BODY, null));
-        setElement(new Element(LI, "LI", blockSpecial, BODY, CLOSES_LI));
-        setElement(new Element(LINK, "LINK", emptySpecial, HEAD, null));
-        setElement(new Element(LISTING, "LISTING", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(MAIN, "MAIN", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(MAP, "MAP", inlineContainer, BODY, null));
-        setElement(new Element(MARK, "MARK", inlineContainer, BODY, null));
-        setElement(new Element(MARQUEE, "MARQUEE", blockSpecial, BODY, null));
-        setElement(new Element(MENU, "MENU", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(META, "META", emptySpecial, HEAD, null));
-        setElement(new Element(METER, "METER", inlineContainer, BODY, null));
-        setElement(new Element(NAV, "NAV", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(NOBR, "NOBR", inlineFmt, BODY, new short[] {NOBR}));
-        setElement(new Element(NOEMBED, "NOEMBED", special | Element.HTML5_SPECIAL, BODY, null));
-        setElement(new Element(NOFRAMES, "NOFRAMES", special | Element.HTML5_SPECIAL,
+        registerDefault(byCode, byName, new Element(DATA, "DATA", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(DATALIST, "DATALIST", container, BODY, null));
+        registerDefault(byCode, byName, new Element(DD, "DD", blockSpecial, BODY, CLOSES_DD_DT));
+        registerDefault(byCode, byName, new Element(DEL, "DEL", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(DETAILS, "DETAILS", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(DFN, "DFN", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(DIALOG, "DIALOG", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(DIR, "DIR", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(DIV, "DIV", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(DL, "DL", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(DT, "DT", blockSpecial, BODY, CLOSES_DD_DT));
+        registerDefault(byCode, byName, new Element(EM, "EM", inlineFmt, BODY, null));
+        registerDefault(byCode, byName, new Element(EMBED, "EMBED", emptySpecial, BODY, null));
+        registerDefault(byCode, byName, new Element(FIELDSET, "FIELDSET", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(FIGCAPTION, "FIGCAPTION", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(FIGURE, "FIGURE", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(FONT, "FONT", inlineFmt, BODY, null));
+        registerDefault(byCode, byName, new Element(FOOTER, "FOOTER", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(FORM, "FORM", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(FRAME, "FRAME", emptySpecial, FRAMESET, null));
+        registerDefault(byCode, byName,
+                new Element(FRAMESET, "FRAMESET", container | Element.HTML5_SPECIAL, HTML, CLOSES_HEAD_CONTENT));
+        registerDefault(byCode, byName, new Element(H1, "H1", blockSpecial, BODY, CLOSES_HEADING));
+        registerDefault(byCode, byName, new Element(H2, "H2", blockSpecial, BODY, CLOSES_HEADING));
+        registerDefault(byCode, byName, new Element(H3, "H3", blockSpecial, BODY, CLOSES_HEADING));
+        registerDefault(byCode, byName, new Element(H4, "H4", blockSpecial, BODY, CLOSES_HEADING));
+        registerDefault(byCode, byName, new Element(H5, "H5", blockSpecial, BODY, CLOSES_HEADING));
+        registerDefault(byCode, byName, new Element(H6, "H6", blockSpecial, BODY, CLOSES_HEADING));
+        registerDefault(byCode, byName, new Element(HEAD, "HEAD", Element.HTML5_SPECIAL, HTML, null));
+        registerDefault(byCode, byName, new Element(HEADER, "HEADER", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(HGROUP, "HGROUP", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(HR, "HR", emptySpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(HTML, "HTML", Element.HTML5_SPECIAL, (short) -1, null));
+        registerDefault(byCode, byName, new Element(I, "I", inlineFmt, BODY, null));
+        registerDefault(byCode, byName, new Element(IFRAME, "IFRAME", special | Element.HTML5_SPECIAL, BODY, null));
+        registerDefault(byCode, byName, new Element(IMAGE, "IMAGE", emptySpecial, BODY, null));
+        registerDefault(byCode, byName, new Element(IMG, "IMG", emptySpecial, BODY, null));
+        registerDefault(byCode, byName, new Element(INPUT, "INPUT", emptySpecial, BODY, null));
+        registerDefault(byCode, byName, new Element(INS, "INS", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(KBD, "KBD", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(KEYGEN, "KEYGEN", emptySpecial, BODY, null));
+        registerDefault(byCode, byName, new Element(LABEL, "LABEL", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(LEGEND, "LEGEND", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(LI, "LI", blockSpecial, BODY, CLOSES_LI));
+        registerDefault(byCode, byName, new Element(LINK, "LINK", emptySpecial, HEAD, null));
+        registerDefault(byCode, byName, new Element(LISTING, "LISTING", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(MAIN, "MAIN", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(MAP, "MAP", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(MARK, "MARK", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(MARQUEE, "MARQUEE", blockSpecial, BODY, null));
+        registerDefault(byCode, byName, new Element(MENU, "MENU", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(META, "META", emptySpecial, HEAD, null));
+        registerDefault(byCode, byName, new Element(METER, "METER", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(NAV, "NAV", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(NOBR, "NOBR", inlineFmt, BODY, new short[] {NOBR}));
+        registerDefault(byCode, byName, new Element(NOEMBED, "NOEMBED", special | Element.HTML5_SPECIAL, BODY, null));
+        registerDefault(byCode, byName, new Element(NOFRAMES, "NOFRAMES", special | Element.HTML5_SPECIAL,
                 new short[] {HEAD, BODY}, null));
-        setElement(new Element(NOSCRIPT, "NOSCRIPT", special | Element.HTML5_SPECIAL,
+        registerDefault(byCode, byName, new Element(NOSCRIPT, "NOSCRIPT", special | Element.HTML5_SPECIAL,
                 new short[] {HEAD, BODY}, null));
-        setElement(new Element(OBJECT, "OBJECT", container | Element.HTML5_SPECIAL,
+        registerDefault(byCode, byName, new Element(OBJECT, "OBJECT", container | Element.HTML5_SPECIAL,
                 new short[] {HEAD, BODY}, null));
-        setElement(new Element(OL, "OL", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(OPTGROUP, "OPTGROUP", container, BODY, CLOSES_OPTGROUP));
-        setElement(new Element(OPTION, "OPTION", container, BODY, CLOSES_OPTION));
-        setElement(new Element(OUTPUT, "OUTPUT", inlineContainer, BODY, null));
-        setElement(new Element(P, "P", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(PARAM, "PARAM", emptySpecial, BODY, null));
-        setElement(new Element(PICTURE, "PICTURE", container, BODY, null));
-        setElement(new Element(PLAINTEXT, "PLAINTEXT", special | Element.HTML5_SPECIAL, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(PRE, "PRE", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(PROGRESS, "PROGRESS", inlineContainer, BODY, null));
-        setElement(new Element(Q, "Q", inlineContainer, BODY, null));
-        setElement(new Element(RB, "RB", inlineContainer, BODY, CLOSES_RUBY));
-        setElement(new Element(RBC, "RBC", inlineContainer, BODY, null));
-        setElement(new Element(RP, "RP", inlineContainer, BODY, CLOSES_RUBY));
-        setElement(new Element(RT, "RT", inlineContainer, BODY, CLOSES_RUBY));
-        setElement(new Element(RTC, "RTC", inlineContainer, BODY, new short[] {RB, RP, RT, RTC}));
-        setElement(new Element(RUBY, "RUBY", inlineContainer, BODY, null));
-        setElement(new Element(S, "S", inlineFmt, BODY, null));
-        setElement(new Element(SAMP, "SAMP", inlineContainer, BODY, null));
-        setElement(new Element(SCRIPT, "SCRIPT", special | scriptSupp | Element.HTML5_SPECIAL,
+        registerDefault(byCode, byName, new Element(OL, "OL", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(OPTGROUP, "OPTGROUP", container, BODY, CLOSES_OPTGROUP));
+        registerDefault(byCode, byName, new Element(OPTION, "OPTION", container, BODY, CLOSES_OPTION));
+        registerDefault(byCode, byName, new Element(OUTPUT, "OUTPUT", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(P, "P", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(PARAM, "PARAM", emptySpecial, BODY, null));
+        registerDefault(byCode, byName, new Element(PICTURE, "PICTURE", container, BODY, null));
+        registerDefault(byCode, byName,
+                new Element(PLAINTEXT, "PLAINTEXT", special | Element.HTML5_SPECIAL, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(PRE, "PRE", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(PROGRESS, "PROGRESS", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(Q, "Q", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(RB, "RB", inlineContainer, BODY, CLOSES_RUBY));
+        registerDefault(byCode, byName, new Element(RBC, "RBC", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(RP, "RP", inlineContainer, BODY, CLOSES_RUBY));
+        registerDefault(byCode, byName, new Element(RT, "RT", inlineContainer, BODY, CLOSES_RUBY));
+        registerDefault(byCode, byName, new Element(RTC, "RTC", inlineContainer, BODY, new short[] {RB, RP, RT, RTC}));
+        registerDefault(byCode, byName, new Element(RUBY, "RUBY", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(S, "S", inlineFmt, BODY, null));
+        registerDefault(byCode, byName, new Element(SAMP, "SAMP", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(SCRIPT, "SCRIPT", special | scriptSupp | Element.HTML5_SPECIAL,
                 new short[] {HEAD, BODY}, null));
-        setElement(new Element(SECTION, "SECTION", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(SELECT, "SELECT", container | Element.HTML5_SPECIAL, BODY, null));
-        setElement(new Element(SLOT, "SLOT", inlineContainer, BODY, null));
-        setElement(new Element(SMALL, "SMALL", inlineFmt, BODY, null));
-        setElement(new Element(SOURCE, "SOURCE", emptySpecial, BODY, null));
-        setElement(new Element(SPAN, "SPAN", inlineContainer, BODY, null));
-        setElement(new Element(STRIKE, "STRIKE", inlineFmt, BODY, null));
-        setElement(new Element(STRONG, "STRONG", inlineFmt, BODY, null));
-        setElement(new Element(STYLE, "STYLE", special | Element.HTML5_SPECIAL,
+        registerDefault(byCode, byName, new Element(SECTION, "SECTION", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(SELECT, "SELECT", container | Element.HTML5_SPECIAL, BODY, null));
+        registerDefault(byCode, byName, new Element(SLOT, "SLOT", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(SMALL, "SMALL", inlineFmt, BODY, null));
+        registerDefault(byCode, byName, new Element(SOURCE, "SOURCE", emptySpecial, BODY, null));
+        registerDefault(byCode, byName, new Element(SPAN, "SPAN", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(STRIKE, "STRIKE", inlineFmt, BODY, null));
+        registerDefault(byCode, byName, new Element(STRONG, "STRONG", inlineFmt, BODY, null));
+        registerDefault(byCode, byName, new Element(STYLE, "STYLE", special | Element.HTML5_SPECIAL,
                 new short[] {HEAD, BODY}, null));
-        setElement(new Element(SUB, "SUB", inlineContainer, BODY, null));
-        setElement(new Element(SUMMARY, "SUMMARY", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(SUP, "SUP", inlineContainer, BODY, null));
-        setElement(new Element(SVG, "SVG", container, BODY, null));
-        setElement(new Element(TABLE, "TABLE", block | container | Element.HTML5_SPECIAL, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(TBODY, "TBODY", container | Element.HTML5_SPECIAL, TABLE,
+        registerDefault(byCode, byName, new Element(SUB, "SUB", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(SUMMARY, "SUMMARY", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(SUP, "SUP", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(SVG, "SVG", container, BODY, null));
+        registerDefault(byCode, byName,
+                new Element(TABLE, "TABLE", block | container | Element.HTML5_SPECIAL, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(TBODY, "TBODY", container | Element.HTML5_SPECIAL, TABLE,
                 TABLE, CLOSES_TABLE_SECTION));
-        setElement(new Element(TD, "TD", container | Element.HTML5_SPECIAL, TR, TABLE, CLOSES_CELL));
-        setElement(new Element(TEMPLATE, "TEMPLATE", container | scriptSupp | Element.HTML5_SPECIAL,
+        registerDefault(byCode, byName,
+                new Element(TD, "TD", container | Element.HTML5_SPECIAL, TR, TABLE, CLOSES_CELL));
+        registerDefault(byCode, byName,
+                new Element(TEMPLATE, "TEMPLATE", container | scriptSupp | Element.HTML5_SPECIAL,
                 new short[] {HEAD, BODY}, null));
-        setElement(new Element(TEXTAREA, "TEXTAREA", special | Element.HTML5_SPECIAL, BODY, null));
-        setElement(new Element(TFOOT, "TFOOT", container | Element.HTML5_SPECIAL, TABLE,
+        registerDefault(byCode, byName, new Element(TEXTAREA, "TEXTAREA", special | Element.HTML5_SPECIAL, BODY, null));
+        registerDefault(byCode, byName, new Element(TFOOT, "TFOOT", container | Element.HTML5_SPECIAL, TABLE,
                 TABLE, CLOSES_TABLE_SECTION));
-        setElement(new Element(TH, "TH", container | Element.HTML5_SPECIAL, TR, TABLE, CLOSES_CELL));
-        setElement(new Element(THEAD, "THEAD", container | Element.HTML5_SPECIAL, TABLE,
+        registerDefault(byCode, byName,
+                new Element(TH, "TH", container | Element.HTML5_SPECIAL, TR, TABLE, CLOSES_CELL));
+        registerDefault(byCode, byName, new Element(THEAD, "THEAD", container | Element.HTML5_SPECIAL, TABLE,
                 TABLE, CLOSES_TABLE_SECTION));
-        setElement(new Element(TIME, "TIME", inlineContainer, BODY, null));
-        setElement(new Element(TITLE, "TITLE", special | Element.HTML5_SPECIAL,
+        registerDefault(byCode, byName, new Element(TIME, "TIME", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(TITLE, "TITLE", special | Element.HTML5_SPECIAL,
                 new short[] {HEAD, BODY}, null));
-        setElement(new Element(TR, "TR", container | Element.HTML5_SPECIAL, TBODY, TABLE, CLOSES_TR));
-        setElement(new Element(TRACK, "TRACK", emptySpecial, BODY, null));
-        setElement(new Element(TT, "TT", inlineFmt, BODY, null));
-        setElement(new Element(U, "U", inlineFmt, BODY, null));
-        setElement(new Element(UL, "UL", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(new Element(VAR, "VAR", inlineContainer, BODY, null));
-        setElement(new Element(VIDEO, "VIDEO", container, BODY, null));
-        setElement(new Element(WBR, "WBR", emptySpecial, BODY, null));
-        setElement(new Element(XMP, "XMP", special | Element.HTML5_SPECIAL, BODY, CLOSES_BLOCK_WITH_P));
-        setElement(NO_SUCH_ELEMENT);
+        registerDefault(byCode, byName,
+                new Element(TR, "TR", container | Element.HTML5_SPECIAL, TBODY, TABLE, CLOSES_TR));
+        registerDefault(byCode, byName, new Element(TRACK, "TRACK", emptySpecial, BODY, null));
+        registerDefault(byCode, byName, new Element(TT, "TT", inlineFmt, BODY, null));
+        registerDefault(byCode, byName, new Element(U, "U", inlineFmt, BODY, null));
+        registerDefault(byCode, byName, new Element(UL, "UL", blockSpecial, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, new Element(VAR, "VAR", inlineContainer, BODY, null));
+        registerDefault(byCode, byName, new Element(VIDEO, "VIDEO", container, BODY, null));
+        registerDefault(byCode, byName, new Element(WBR, "WBR", emptySpecial, BODY, null));
+        registerDefault(byCode, byName,
+                new Element(XMP, "XMP", special | Element.HTML5_SPECIAL, BODY, CLOSES_BLOCK_WITH_P));
+        registerDefault(byCode, byName, noSuchElement);
 
         // Resolve parentCode references into Element[] arrays and O(1) bitsets.
-        for (final Element el : elementsByCode_) {
+        for (final Element el : byCode) {
             if (el != null && el.parentCodes_ != null) {
                 el.parent = new Element[el.parentCodes_.length];
                 for (int i = 0; i < el.parentCodes_.length; i++) {
                     final short code = el.parentCodes_[i];
-                    if (code >= 0 && code < elementsByCode_.length) {
-                        el.parent[i] = elementsByCode_[code];
+                    if (code >= 0 && code < byCode.length) {
+                        el.parent[i] = byCode[code];
                         el.setParentBit(code);
                     }
                 }
@@ -393,11 +452,22 @@ public class HTMLElements implements HTMLElementsProvider {
     }
 
     /**
-     * Registers or overrides an element definition.
+     * Registers or overrides an element definition (triggers copy-on-write on first mutation).
      *
      * @param element element descriptor to register
      */
     public void setElement(final Element element) {
+        if (shared_) {
+            elementsByCode_ = elementsByCode_.clone();
+            final FastHashMap<String, Element> copy = new FastHashMap<>(256, 0.5f);
+            for (final Element existing : elementsByCode_) {
+                if (existing != null && existing.lowercaseName != null && !existing.lowercaseName.isEmpty()) {
+                    copy.put(existing.lowercaseName, existing);
+                }
+            }
+            elementsByName_ = copy;
+            shared_ = false;
+        }
         if (element.code >= 0 && element.code < elementsByCode_.length) {
             elementsByCode_[element.code] = element;
         }

@@ -16,6 +16,8 @@ package org.htmlunit.cyberneko;
 
 import java.util.Arrays;
 
+import org.htmlunit.cyberneko.xerces.xni.XMLString;
+
 /**
  * Stateful numeric HTML character reference decoder ({@code &#123;} / {@code &#x7B;}).
  * Uses a flat ASCII hex digit lookup table, pre-allocated ASCII single-char strings, and the
@@ -183,6 +185,53 @@ public class HTMLUnicodeEntitiesParser {
             matchLength_ = consumedCount_;
             setMatchFromCode();
         }
+    }
+
+    /**
+     * Appends the decoded replacement character(s) for {@code code} directly to {@code out}
+     * without allocating an intermediate {@link String}.
+     *
+     * @param code parsed numeric character reference code point
+     * @param out target buffer
+     */
+    static void appendCodePoint(final int code, final XMLString out) {
+        if (code == 0 || code > MAX_CODEPOINT || (code >= 0xD800 && code <= 0xDFFF)) {
+            out.append('\uFFFD');
+        }
+        else if (code >= 0x80 && code <= 0x9F) {
+            out.append(C1_REPLACEMENTS[code - 0x80]);
+        }
+        else if (code <= 0xFFFF) {
+            out.append((char) code);
+        }
+        else {
+            out.append(Character.highSurrogate(code), Character.lowSurrogate(code));
+        }
+    }
+
+    /**
+     * Returns the numeric hex value ({@code 0..15}) of {@code c}, or {@code -1} if not a hex digit.
+     *
+     * @param c character code unit
+     * @return hex value or {@code -1}
+     */
+    static int hexDigitValue(final int c) {
+        return hexDigit(c);
+    }
+
+    /**
+     * Appends the matched code point directly to {@code out} when {@link #state_} finalized
+     * a numeric reference, avoiding {@link String} allocation.
+     *
+     * @param out target buffer
+     * @return {@code true} if a valid match was appended
+     */
+    boolean appendMatchTo(final XMLString out) {
+        if (matchLength_ <= 0) {
+            return false;
+        }
+        appendCodePoint(code_, out);
+        return true;
     }
 
     private static int hexDigit(final int c) {

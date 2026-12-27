@@ -32,18 +32,24 @@ public class AttributeMap extends NamedNodeMapImpl {
     @Override
     public Node setNamedItem(final Node arg) throws DOMException {
         final AttrImpl attr = validateAndPrepare(arg);
-        if (nodes == null) {
-            nodes = new ArrayList<>(4);
-        }
-        final int idx = findNamePoint(attr.getNodeName());
         AttrImpl previous = null;
-        if (idx >= 0) {
-            previous = (AttrImpl) nodes.set(idx, attr);
-            previous.isOwned(false);
-            previous.ownerNode_ = ownerNode.ownerDocument();
+        if (nodes == null) {
+            nodes = new ArrayList<>(2);
+            nodes.add(attr);
+        }
+        else if (nodes.isEmpty()) {
+            nodes.add(attr);
         }
         else {
-            nodes.add(-1 - idx, attr);
+            final int idx = findNamePoint(attr.getNodeName());
+            if (idx >= 0) {
+                previous = (AttrImpl) nodes.set(idx, attr);
+                previous.isOwned(false);
+                previous.ownerNode_ = ownerNode.ownerDocument();
+            }
+            else {
+                nodes.add(-1 - idx, attr);
+            }
         }
         attr.ownerNode_ = ownerNode;
         attr.isOwned(true);
@@ -54,19 +60,25 @@ public class AttributeMap extends NamedNodeMapImpl {
     @Override
     public Node setNamedItemNS(final Node arg) throws DOMException {
         final AttrImpl attr = validateAndPrepare(arg);
-        if (nodes == null) {
-            nodes = new ArrayList<>(4);
-        }
-        final int idx = findNamePoint(attr.getNamespaceURI(), attr.getLocalName());
         AttrImpl previous = null;
-        if (idx >= 0) {
-            previous = (AttrImpl) nodes.set(idx, attr);
-            previous.isOwned(false);
-            previous.ownerNode_ = ownerNode.ownerDocument();
+        if (nodes == null) {
+            nodes = new ArrayList<>(2);
+            nodes.add(attr);
+        }
+        else if (nodes.isEmpty()) {
+            nodes.add(attr);
         }
         else {
-            final int insertIdx = -1 - findNamePoint(attr.getNodeName());
-            nodes.add(insertIdx >= 0 ? insertIdx : nodes.size(), attr);
+            final int idx = findNamePoint(attr.getNamespaceURI(), attr.getLocalName());
+            if (idx >= 0) {
+                previous = (AttrImpl) nodes.set(idx, attr);
+                previous.isOwned(false);
+                previous.ownerNode_ = ownerNode.ownerDocument();
+            }
+            else {
+                final int insertIdx = -1 - findNamePoint(attr.getNodeName());
+                nodes.add(insertIdx >= 0 ? insertIdx : nodes.size(), attr);
+            }
         }
         attr.ownerNode_ = ownerNode;
         attr.isOwned(true);
