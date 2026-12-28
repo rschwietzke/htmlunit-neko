@@ -61,7 +61,7 @@ public class FastHashMap<K, V> implements Serializable {
      * @param fillFactor load factor in {@code (0, 1)}
      */
     public FastHashMap(final int expected, final float fillFactor) {
-        if (fillFactor <= 0.0f || fillFactor >= 1.0f) {
+        if (!(fillFactor > 0.0f && fillFactor < 1.0f)) {
             throw new IllegalArgumentException("Fill factor must be greater than 0 and less than 1");
         }
         if (expected < 0) {
@@ -108,6 +108,9 @@ public class FastHashMap<K, V> implements Serializable {
     @SuppressWarnings("unchecked")
     public V put(final K key, final V value) {
         if (size_ >= maxFill_) {
+            if (keys_.length >= MAX_ARRAY_SIZE) {
+                throw new IllegalStateException("FastHashMap reached maximum capacity: " + MAX_ARRAY_SIZE);
+            }
             rehash(keys_.length << 1);
         }
         final Object[] keys = keys_;
@@ -221,6 +224,9 @@ public class FastHashMap<K, V> implements Serializable {
         if (x <= 1L) {
             return 1L;
         }
+        if (x > (1L << 62)) {
+            throw new IllegalArgumentException("Value too large for power of two: " + x);
+        }
         final int leading = Long.numberOfLeadingZeros(x - 1L);
         return 1L << (64 - leading);
     }
@@ -233,7 +239,14 @@ public class FastHashMap<K, V> implements Serializable {
      * @return power-of-two table length
      */
     public static int arraySize(final int expected, final float fillFactor) {
-        final long min = Math.max(2L, nextPowerOfTwo((long) Math.ceil(expected / fillFactor)));
+        if (expected < 0 || !(fillFactor > 0.0f && fillFactor < 1.0f)) {
+            throw new IllegalArgumentException("Invalid expected=" + expected + " or fillFactor=" + fillFactor);
+        }
+        final double raw = Math.ceil(expected / (double) fillFactor);
+        if (raw > MAX_ARRAY_SIZE) {
+            throw new IllegalArgumentException("Too large: " + expected + " with fill factor " + fillFactor);
+        }
+        final long min = Math.max(2L, nextPowerOfTwo((long) raw));
         if (min > MAX_ARRAY_SIZE) {
             throw new IllegalArgumentException("Too large: " + expected + " with fill factor " + fillFactor);
         }

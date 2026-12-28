@@ -14,6 +14,7 @@
  */
 package org.htmlunit.cyberneko.html.dom;
 
+import org.w3c.dom.DOMException;
 import org.w3c.dom.Node;
 import org.w3c.dom.html.HTMLCollection;
 import org.w3c.dom.html.HTMLElement;
@@ -261,19 +262,53 @@ public class HTMLTableElementImpl extends HTMLElementImpl implements HTMLTableEl
 
     @Override
     public HTMLElement insertRow(final int index) {
-        final HTMLTableRowElementImpl row =
-                new HTMLTableRowElementImpl((HTMLDocumentImpl) ownerDocument, "TR");
-        insertRowX(index, row);
-        return row;
+        synchronized (this) {
+            final HTMLTableRowElementImpl row =
+                    new HTMLTableRowElementImpl((HTMLDocumentImpl) ownerDocument, "TR");
+            insertRowX(index, row);
+            return row;
+        }
     }
 
     void insertRowX(final int index, final HTMLTableRowElementImpl newRow) {
-        appendChild(newRow);
+        final HTMLCollection rows = getRows();
+        final int len = rows.getLength();
+        if (index < -1 || index > len) {
+            throw new DOMException(DOMException.INDEX_SIZE_ERR, "Row index out of bounds: " + index);
+        }
+        if (len == 0) {
+            HTMLTableSectionElement lastBody = null;
+            for (Node n = getFirstChild(); n != null; n = n.getNextSibling()) {
+                if (n instanceof HTMLTableSectionElement sec && "TBODY".equalsIgnoreCase(sec.getTagName())) {
+                    lastBody = sec;
+                }
+            }
+            if (lastBody == null) {
+                lastBody = new HTMLTableSectionElementImpl((HTMLDocumentImpl) ownerDocument, "TBODY");
+                final HTMLTableSectionElement foot = getTFoot();
+                insertBefore(lastBody, foot);
+            }
+            lastBody.appendChild(newRow);
+            return;
+        }
+        if (index == -1 || index == len) {
+            final Node lastRow = rows.item(len - 1);
+            final Node parent = lastRow.getParentNode();
+            parent.insertBefore(newRow, lastRow.getNextSibling());
+            return;
+        }
+        final Node refRow = rows.item(index);
+        refRow.getParentNode().insertBefore(newRow, refRow);
     }
 
     @Override
     public synchronized void deleteRow(final int index) {
-        final Node row = getRows().item(index);
+        final HTMLCollection rows = getRows();
+        final int len = rows.getLength();
+        if (index < -1 || index >= len || (index == -1 && len == 0)) {
+            throw new DOMException(DOMException.INDEX_SIZE_ERR, "Row index out of bounds: " + index);
+        }
+        final Node row = rows.item(index == -1 ? len - 1 : index);
         if (row != null && row.getParentNode() != null) {
             row.getParentNode().removeChild(row);
         }

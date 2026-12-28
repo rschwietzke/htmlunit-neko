@@ -32,6 +32,7 @@ public class AttributeMap extends NamedNodeMapImpl {
     @Override
     public Node setNamedItem(final Node arg) throws DOMException {
         final AttrImpl attr = validateAndPrepare(arg);
+        final CoreDocumentImpl doc = ownerNode.ownerDocument();
         AttrImpl previous = null;
         if (nodes == null) {
             nodes = new ArrayList<>(2);
@@ -44,8 +45,13 @@ public class AttributeMap extends NamedNodeMapImpl {
             final int idx = findNamePoint(attr.getNodeName());
             if (idx >= 0) {
                 previous = (AttrImpl) nodes.set(idx, attr);
-                previous.isOwned(false);
-                previous.ownerNode_ = ownerNode.ownerDocument();
+                if (previous != attr) {
+                    previous.isOwned(false);
+                    previous.ownerNode_ = doc;
+                    if (previous.isIdAttribute() && doc != null) {
+                        doc.removeIdentifier(previous.getValue(), ownerNode);
+                    }
+                }
             }
             else {
                 nodes.add(-1 - idx, attr);
@@ -53,6 +59,9 @@ public class AttributeMap extends NamedNodeMapImpl {
         }
         attr.ownerNode_ = ownerNode;
         attr.isOwned(true);
+        if (attr.isIdAttribute() && doc != null) {
+            doc.putIdentifier(attr.getValue(), (org.w3c.dom.Element) ownerNode);
+        }
         changed(true);
         return previous;
     }
@@ -60,6 +69,7 @@ public class AttributeMap extends NamedNodeMapImpl {
     @Override
     public Node setNamedItemNS(final Node arg) throws DOMException {
         final AttrImpl attr = validateAndPrepare(arg);
+        final CoreDocumentImpl doc = ownerNode.ownerDocument();
         AttrImpl previous = null;
         if (nodes == null) {
             nodes = new ArrayList<>(2);
@@ -72,16 +82,24 @@ public class AttributeMap extends NamedNodeMapImpl {
             final int idx = findNamePoint(attr.getNamespaceURI(), attr.getLocalName());
             if (idx >= 0) {
                 previous = (AttrImpl) nodes.set(idx, attr);
-                previous.isOwned(false);
-                previous.ownerNode_ = ownerNode.ownerDocument();
+                if (previous != attr) {
+                    previous.isOwned(false);
+                    previous.ownerNode_ = doc;
+                    if (previous.isIdAttribute() && doc != null) {
+                        doc.removeIdentifier(previous.getValue(), ownerNode);
+                    }
+                }
             }
             else {
-                final int insertIdx = -1 - findNamePoint(attr.getNodeName());
-                nodes.add(insertIdx >= 0 ? insertIdx : nodes.size(), attr);
+                final int p = findNamePoint(attr.getNodeName());
+                nodes.add(p >= 0 ? p : -1 - p, attr);
             }
         }
         attr.ownerNode_ = ownerNode;
         attr.isOwned(true);
+        if (attr.isIdAttribute() && doc != null) {
+            doc.putIdentifier(attr.getValue(), (org.w3c.dom.Element) ownerNode);
+        }
         changed(true);
         return previous;
     }

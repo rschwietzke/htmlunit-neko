@@ -27,12 +27,12 @@ public class HTMLTextAreaElementImpl extends HTMLElementImpl implements HTMLText
 
     @Override
     public String getDefaultValue() {
-        return getAttribute("value");
+        return getTextContent();
     }
 
     @Override
     public void setDefaultValue(final String defaultValue) {
-        setAttribute("value", defaultValue);
+        setTextContent(defaultValue);
     }
 
     @Override
@@ -107,17 +107,17 @@ public class HTMLTextAreaElementImpl extends HTMLElementImpl implements HTMLText
 
     @Override
     public String getType() {
-        return getAttribute("type");
+        return "textarea";
     }
 
     @Override
     public String getValue() {
-        return getAttribute("value");
+        return getTextContent();
     }
 
     @Override
     public void setValue(final String value) {
-        setAttribute("value", value);
+        setTextContent(value);
     }
 
     @Override

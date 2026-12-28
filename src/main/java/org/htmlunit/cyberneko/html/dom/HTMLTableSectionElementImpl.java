@@ -14,6 +14,7 @@
  */
 package org.htmlunit.cyberneko.html.dom;
 
+import org.w3c.dom.DOMException;
 import org.w3c.dom.Node;
 import org.w3c.dom.html.HTMLCollection;
 import org.w3c.dom.html.HTMLElement;
@@ -81,7 +82,12 @@ public class HTMLTableSectionElementImpl extends HTMLElementImpl implements HTML
     }
 
     int insertRowX(final int index, final HTMLTableRowElementImpl newRow) {
-        final Node ref = index >= 0 ? getRows().item(index) : null;
+        final HTMLCollection rows = getRows();
+        final int len = rows.getLength();
+        if (index < -1 || index > len) {
+            throw new DOMException(DOMException.INDEX_SIZE_ERR, "Row index out of bounds: " + index);
+        }
+        final Node ref = (index == -1 || index == len) ? null : rows.item(index);
         insertBefore(newRow, ref);
         return index;
     }
@@ -92,10 +98,16 @@ public class HTMLTableSectionElementImpl extends HTMLElementImpl implements HTML
     }
 
     int deleteRowX(final int index) {
-        final Node row = getRows().item(index);
+        final HTMLCollection rows = getRows();
+        final int len = rows.getLength();
+        if (index < -1 || index >= len || (index == -1 && len == 0)) {
+            throw new DOMException(DOMException.INDEX_SIZE_ERR, "Row index out of bounds: " + index);
+        }
+        final int target = index == -1 ? len - 1 : index;
+        final Node row = rows.item(target);
         if (row != null) {
             removeChild(row);
-            return index;
+            return target;
         }
         return -1;
     }

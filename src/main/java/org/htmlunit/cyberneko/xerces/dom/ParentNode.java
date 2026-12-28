@@ -143,9 +143,16 @@ public abstract class ParentNode extends ChildNode {
         if (needsSyncChildren()) {
             synchronizeChildren();
         }
+        Node effectiveRef = refChild;
+        if (effectiveRef == newChild) {
+            effectiveRef = newChild.getNextSibling();
+            if (effectiveRef == null && newChild.getParentNode() == this && lastChild() == newChild) {
+                return newChild;
+            }
+        }
         if (newChild.getNodeType() == DOCUMENT_FRAGMENT_NODE) {
             while (newChild.hasChildNodes()) {
-                insertBefore(newChild.getFirstChild(), refChild);
+                insertBefore(newChild.getFirstChild(), effectiveRef);
             }
             return newChild;
         }
@@ -159,7 +166,7 @@ public abstract class ParentNode extends ChildNode {
         if (oldParent != null) {
             oldParent.removeChild(child);
         }
-        final ChildNode ref = (ChildNode) refChild;
+        final ChildNode ref = (ChildNode) effectiveRef;
         if (ref == null) {
             // Fast O(1) append path used during DOM parsing.
             if (firstChild == null) {
@@ -196,6 +203,9 @@ public abstract class ParentNode extends ChildNode {
 
         child.ownerNode_ = this;
         child.isOwned(true);
+        if (ownerDocument != null && ownerDocument.hasIdentifiers()) {
+            ownerDocument.registerSubtreeIdentifiers(child);
+        }
         changed();
         if (fNodeListCache != null) {
             fNodeListCache.fLength = -1;
@@ -243,6 +253,9 @@ public abstract class ParentNode extends ChildNode {
         child.isOwned(false);
         child.nextSibling_ = null;
         child.previousSibling_ = null;
+        if (ownerDocument != null) {
+            ownerDocument.purgeSubtreeIdentifiers(child);
+        }
         changed();
         if (fNodeListCache != null) {
             fNodeListCache.fLength = -1;
@@ -301,6 +314,9 @@ public abstract class ParentNode extends ChildNode {
     }
 
     int nodeListGetLength() {
+        if (needsSyncChildren()) {
+            synchronizeChildren();
+        }
         if (fNodeListCache == null && ownerDocument != null) {
             fNodeListCache = ownerDocument.getNodeListCache(this);
         }
@@ -323,6 +339,9 @@ public abstract class ParentNode extends ChildNode {
     }
 
     Node nodeListItem(final int index) {
+        if (needsSyncChildren()) {
+            synchronizeChildren();
+        }
         if (index < 0 || firstChild == null) {
             return null;
         }
@@ -396,6 +415,32 @@ public abstract class ParentNode extends ChildNode {
             c2 = c2.getNextSibling();
         }
         return c1 == c2;
+    }
+
+    @Override
+    void normalizeNode() {
+        if (needsSyncChildren()) {
+            synchronizeChildren();
+        }
+        for (ChildNode kid = firstChild; kid != null;) {
+            final ChildNode next = kid.nextSibling_;
+            if (kid.getNodeType() == TEXT_NODE) {
+                if (next != null && next.getNodeType() == TEXT_NODE) {
+                    ((TextImpl) kid).appendData(next.getNodeValue());
+                    removeChild(next);
+                    continue;
+                }
+                final String val = kid.getNodeValue();
+                if (val == null || val.isEmpty()) {
+                    removeChild(kid);
+                }
+            }
+            else {
+                kid.normalize();
+            }
+            kid = next;
+        }
+        isNormalized(true);
     }
 
     protected void synchronizeChildren() {

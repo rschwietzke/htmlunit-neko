@@ -229,6 +229,10 @@ public abstract class NodeImpl implements Node, NodeList, EventTarget, Cloneable
 
     @Override
     public void normalize() {
+        normalizeNode();
+    }
+
+    void normalizeNode() {
         // leaf nodes are already normalized
     }
 
@@ -291,40 +295,80 @@ public abstract class NodeImpl implements Node, NodeList, EventTarget, Cloneable
             return 0;
         }
         if (!(other instanceof NodeImpl otherImpl)) {
-            return DOCUMENT_POSITION_DISCONNECTED | DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC;
+            return DOCUMENT_POSITION_DISCONNECTED | DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC
+                    | DOCUMENT_POSITION_PRECEDING;
         }
-        final Document thisDoc = getNodeType() == DOCUMENT_NODE ? (Document) this : getOwnerDocument();
-        final Document otherDoc = other.getNodeType() == DOCUMENT_NODE ? (Document) other : other.getOwnerDocument();
+        final CoreDocumentImpl thisDoc = getNodeType() == DOCUMENT_NODE
+                ? (CoreDocumentImpl) this : ownerDocument();
+        final CoreDocumentImpl otherDoc = other.getNodeType() == DOCUMENT_NODE
+                ? (CoreDocumentImpl) other : otherImpl.ownerDocument();
         if (thisDoc != otherDoc) {
-            final int n1 = getNodeNumber();
-            final int n2 = otherImpl.getNodeNumber();
+            final int d1 = thisDoc != null ? thisDoc.documentNumber() : 0;
+            final int d2 = otherDoc != null ? otherDoc.documentNumber() : 0;
             return (short) (DOCUMENT_POSITION_DISCONNECTED | DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC
-                    | (n1 > n2 ? DOCUMENT_POSITION_PRECEDING : DOCUMENT_POSITION_FOLLOWING));
+                    | (d1 > d2 ? DOCUMENT_POSITION_PRECEDING : DOCUMENT_POSITION_FOLLOWING));
         }
 
-        // Walk to ancestors and compare tree relationship.
+        // Resolve outermost tree roots, stepping from Attr nodes through getOwnerElement().
+        Node thisRoot = this;
         int thisDepth = 0;
-        Node thisAnc = this;
-        while (thisAnc.getParentNode() != null) {
+        for (Node cur = containerOf(this); cur != null; cur = containerOf(cur)) {
             thisDepth++;
-            thisAnc = thisAnc.getParentNode();
-            if (thisAnc == other) {
+            thisRoot = cur;
+            if (cur == other && getNodeType() != ATTRIBUTE_NODE) {
                 return DOCUMENT_POSITION_CONTAINS | DOCUMENT_POSITION_PRECEDING;
             }
         }
+        Node otherRoot = other;
         int otherDepth = 0;
-        Node otherAnc = other;
-        while (otherAnc.getParentNode() != null) {
+        for (Node cur = containerOf(other); cur != null; cur = containerOf(cur)) {
             otherDepth++;
-            otherAnc = otherAnc.getParentNode();
-            if (otherAnc == this) {
+            otherRoot = cur;
+            if (cur == this && other.getNodeType() != ATTRIBUTE_NODE) {
                 return DOCUMENT_POSITION_IS_CONTAINED | DOCUMENT_POSITION_FOLLOWING;
             }
         }
-        if (thisAnc != otherAnc) {
+        if (thisRoot != otherRoot) {
             return (short) (DOCUMENT_POSITION_DISCONNECTED | DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC
                     | (getNodeNumber() > otherImpl.getNodeNumber()
                             ? DOCUMENT_POSITION_PRECEDING : DOCUMENT_POSITION_FOLLOWING));
+        }
+
+        // Handle attribute relationships on the same or related elements.
+        if (getNodeType() == ATTRIBUTE_NODE && other.getNodeType() == ATTRIBUTE_NODE) {
+            final Element e1 = ((org.w3c.dom.Attr) this).getOwnerElement();
+            final Element e2 = ((org.w3c.dom.Attr) other).getOwnerElement();
+            if (e1 == e2 && e1 instanceof ElementImpl elImpl && elImpl.attributes_ != null) {
+                return (short) (DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC
+                        | (elImpl.attributes_.precedes(this, other)
+                                ? DOCUMENT_POSITION_FOLLOWING : DOCUMENT_POSITION_PRECEDING));
+            }
+        }
+        if (getNodeType() == ATTRIBUTE_NODE) {
+            final Element owner = ((org.w3c.dom.Attr) this).getOwnerElement();
+            if (owner == other) {
+                return DOCUMENT_POSITION_CONTAINS | DOCUMENT_POSITION_PRECEDING;
+            }
+            if (owner != null) {
+                final short rel = ((NodeImpl) owner).compareDocumentPosition(other);
+                if ((rel & DOCUMENT_POSITION_IS_CONTAINED) != 0) {
+                    return DOCUMENT_POSITION_FOLLOWING;
+                }
+                return rel;
+            }
+        }
+        if (other.getNodeType() == ATTRIBUTE_NODE) {
+            final Element owner = ((org.w3c.dom.Attr) other).getOwnerElement();
+            if (owner == this) {
+                return DOCUMENT_POSITION_IS_CONTAINED | DOCUMENT_POSITION_FOLLOWING;
+            }
+            if (owner != null) {
+                final short rel = compareDocumentPosition(owner);
+                if ((rel & DOCUMENT_POSITION_CONTAINS) != 0) {
+                    return DOCUMENT_POSITION_PRECEDING;
+                }
+                return rel;
+            }
         }
 
         Node n1 = this;
@@ -348,6 +392,13 @@ public abstract class NodeImpl implements Node, NodeList, EventTarget, Cloneable
             }
         }
         return DOCUMENT_POSITION_PRECEDING;
+    }
+
+    private static Node containerOf(final Node node) {
+        if (node.getNodeType() == ATTRIBUTE_NODE) {
+            return ((org.w3c.dom.Attr) node).getOwnerElement();
+        }
+        return node.getParentNode();
     }
 
     @Override

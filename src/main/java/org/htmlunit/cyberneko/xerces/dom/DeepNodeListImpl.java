@@ -50,7 +50,7 @@ public class DeepNodeListImpl implements NodeList {
         rootNode_ = rootNode;
         tagName_ = tagName;
         enableNS_ = enableNS;
-        nsName_ = nsName;
+        nsName_ = (nsName != null && nsName.isEmpty()) ? null : nsName;
     }
 
     @Override
@@ -111,6 +111,9 @@ public class DeepNodeListImpl implements NodeList {
     }
 
     private boolean matches(final Node node) {
+        if (tagName_ == null) {
+            return false;
+        }
         if (!enableNS_) {
             return "*".equals(tagName_) || tagName_.equals(node.getNodeName());
         }
@@ -123,6 +126,6 @@ public class DeepNodeListImpl implements NodeList {
             return true;
         }
         final String local = node.getLocalName();
-        return local != null ? tagName_.equals(local) : tagName_.equals(node.getNodeName());
+        return local != null ? tagName_.equals(local) : (nsName_ == null && tagName_.equals(node.getNodeName()));
     }
 }

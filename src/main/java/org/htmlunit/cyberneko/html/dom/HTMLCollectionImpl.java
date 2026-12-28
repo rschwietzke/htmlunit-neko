@@ -161,10 +161,12 @@ class HTMLCollectionImpl implements HTMLCollection {
     private Node namedItem(final Element topLevel, final String name) {
         for (Node node = topLevel.getFirstChild(); node != null; node = node.getNextSibling()) {
             if (node instanceof Element elem) {
-                if (collectionMatch(elem, name)) {
-                    return elem;
+                if (collectionMatch(elem, null)) {
+                    if (name.equals(elem.getAttribute("id")) || name.equals(elem.getAttribute("name"))) {
+                        return elem;
+                    }
                 }
-                if (recurse()) {
+                else if (recurse()) {
                     final Node result = namedItem(elem, name);
                     if (result != null) {
                         return result;

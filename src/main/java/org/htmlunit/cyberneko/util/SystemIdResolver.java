@@ -291,43 +291,47 @@ public final class SystemIdResolver {
         final int authStart = schemeEnd >= 0 ? schemeEnd + 3 : -1;
         final int authEnd = authStart >= 0 ? findAuthorityEnd(spec, authStart) : -1;
 
-        for (int i = 0; i < len; i++) {
-            final char c = spec.charAt(i);
-            if (c == '[') {
-                if (i == authStart || (authStart >= 0 && i > authStart && i < authEnd && spec.charAt(i - 1) == '@')) {
+        for (int i = 0; i < len;) {
+            final int cp = spec.codePointAt(i);
+            final int step = Character.charCount(cp);
+            if (cp == '[') {
+                if (i == authStart || (authStart >= 0 && i > authStart && i < authEnd
+                        && spec.charAt(i - 1) == '@')) {
                     inIPv6 = true;
-                    sb.append(c);
+                    sb.append('[');
+                    i += step;
                     continue;
                 }
-                appendEncoded(sb, c);
+                appendEncoded(sb, cp);
             }
-            else if (c == ']' && inIPv6) {
+            else if (cp == ']' && inIPv6) {
                 inIPv6 = false;
-                sb.append(c);
+                sb.append(']');
             }
-            else if (c == '#') {
+            else if (cp == '#') {
                 if (inFragment) {
-                    appendEncoded(sb, c);
+                    appendEncoded(sb, cp);
                 }
                 else {
                     inFragment = true;
-                    sb.append(c);
+                    sb.append('#');
                 }
             }
-            else if (c == '%') {
+            else if (cp == '%') {
                 if (i + 2 < len && isHex(spec.charAt(i + 1)) && isHex(spec.charAt(i + 2))) {
-                    sb.append(c);
+                    sb.append('%');
                 }
                 else {
                     sb.append("%25");
                 }
             }
-            else if (needsEncoding(c)) {
-                appendEncoded(sb, c);
+            else if (needsEncoding(cp)) {
+                appendEncoded(sb, cp);
             }
             else {
-                sb.append(c);
+                sb.appendCodePoint(cp);
             }
+            i += step;
         }
         return sb.toString();
     }
@@ -342,14 +346,24 @@ public final class SystemIdResolver {
         return spec.length();
     }
 
-    private static boolean needsEncoding(final char c) {
-        return c <= ' ' || c == '"' || c == '<' || c == '>' || c == '\\'
-                || c == '^' || c == '`' || c == '{' || c == '|' || c == '}'
-                || c == '[' || c == ']' || c == 0x7F;
+    private static boolean needsEncoding(final int cp) {
+        if (cp <= ' ' || (cp >= 0x7F && cp <= 0x9F)
+                || cp == '"' || cp == '<' || cp == '>' || cp == '\\'
+                || cp == '^' || cp == '`' || cp == '{' || cp == '|' || cp == '}'
+                || cp == '[' || cp == ']') {
+            return true;
+        }
+        if (cp > 0x9F) {
+            final int type = Character.getType(cp);
+            return type == Character.SPACE_SEPARATOR
+                    || type == Character.LINE_SEPARATOR
+                    || type == Character.PARAGRAPH_SEPARATOR;
+        }
+        return false;
     }
 
-    private static void appendEncoded(final StringBuilder sb, final char c) {
-        final byte[] bytes = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+    private static void appendEncoded(final StringBuilder sb, final int cp) {
+        final byte[] bytes = Character.toString(cp).getBytes(StandardCharsets.UTF_8);
         for (final byte b : bytes) {
             sb.append('%');
             sb.append(HEX[(b >>> 4) & 0x0F]);
@@ -366,13 +380,24 @@ public final class SystemIdResolver {
     }
 
     private static String computeUserDir() {
-        String dir = fixURI(System.getProperty("user.dir", "/")).replace(" ", "%20");
-        if (!dir.startsWith("/")) {
-            dir = "/" + dir;
+        final String raw = fixURI(System.getProperty("user.dir", "/"));
+        final StringBuilder sb = new StringBuilder(raw.length() + 16);
+        if (!raw.startsWith("/")) {
+            sb.append('/');
         }
-        if (!dir.endsWith("/")) {
-            dir = dir + "/";
+        for (int i = 0; i < raw.length();) {
+            final int cp = raw.codePointAt(i);
+            if (cp == '#' || cp == '?' || cp == '%' || needsEncoding(cp)) {
+                appendEncoded(sb, cp);
+            }
+            else {
+                sb.appendCodePoint(cp);
+            }
+            i += Character.charCount(cp);
         }
-        return "file://" + dir;
+        if (sb.charAt(sb.length() - 1) != '/') {
+            sb.append('/');
+        }
+        return "file://" + sb;
     }
 }

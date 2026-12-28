@@ -48,11 +48,20 @@ public abstract class AbstractXMLDocumentParser implements XMLDocumentHandler {
 
     public void parse(final XMLInputSource inputSource) throws XNIException, IOException {
         reset();
-        parserConfiguration_.parse(inputSource);
+        try {
+            parserConfiguration_.parse(inputSource);
+        }
+        finally {
+            postParseCleanup();
+        }
     }
 
     protected void reset() throws XNIException {
         // subclass hook
+    }
+
+    void postParseCleanup() {
+        // package-private cleanup hook invoked after parse completes or throws
     }
 
     @Override

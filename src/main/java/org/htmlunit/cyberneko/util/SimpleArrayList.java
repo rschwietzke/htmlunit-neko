@@ -14,6 +14,7 @@
  */
 package org.htmlunit.cyberneko.util;
 
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -22,6 +23,7 @@ import java.util.List;
 import java.util.ListIterator;
 import java.util.NoSuchElementException;
 import java.util.Objects;
+import java.util.RandomAccess;
 
 /**
  * Lightweight array-backed {@link List} without {@code modCount} tracking, supporting zero-copy
@@ -36,16 +38,6 @@ public class SimpleArrayList<T> implements List<T> {
 
     private Object[] data_;
     private int size_;
-
-    /**
-     * Creates a list sharing the backing storage reference of {@code other} (used by partition views).
-     *
-     * @param other backing list
-     */
-    SimpleArrayList(final SimpleArrayList<T> other) {
-        data_ = other.data_;
-        size_ = other.size_;
-    }
 
     /**
      * Creates an empty list with the specified initial capacity.
@@ -279,6 +271,44 @@ public class SimpleArrayList<T> implements List<T> {
         return new Partition<>(this, fromIndex, toIndex - fromIndex);
     }
 
+    @Override
+    public boolean equals(final Object o) {
+        if (o == this) {
+            return true;
+        }
+        if (!(o instanceof List<?> other)) {
+            return false;
+        }
+        if (other instanceof RandomAccess) {
+            if (size_ != other.size()) {
+                return false;
+            }
+            for (int i = 0; i < size_; i++) {
+                if (!Objects.equals(data_[i], other.get(i))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        final Iterator<?> it = other.iterator();
+        for (int i = 0; i < size_; i++) {
+            if (!it.hasNext() || !Objects.equals(data_[i], it.next())) {
+                return false;
+            }
+        }
+        return !it.hasNext();
+    }
+
+    @Override
+    public int hashCode() {
+        int hashCode = 1;
+        for (int i = 0; i < size_; i++) {
+            final Object e = data_[i];
+            hashCode = 31 * hashCode + (e == null ? 0 : e.hashCode());
+        }
+        return hashCode;
+    }
+
     private boolean batchRemove(final Collection<?> c, final boolean retain) {
         int write = 0;
         boolean modified = false;
@@ -384,21 +414,17 @@ public class SimpleArrayList<T> implements List<T> {
     }
 
     /**
-     * Slice view backed directly by the parent {@link SimpleArrayList}.
+     * Read-only slice view backed directly by the parent {@link SimpleArrayList}.
      */
-    static class Partition<K> extends SimpleArrayList<K> {
+    static class Partition<K> extends AbstractList<K> implements RandomAccess {
+        private final SimpleArrayList<K> parent_;
         private final int offset_;
         private final int length_;
 
         Partition(final SimpleArrayList<K> parent, final int offset, final int length) {
-            super(parent);
+            parent_ = parent;
             offset_ = offset;
             length_ = length;
-        }
-
-        @Override
-        public boolean add(final K element) {
-            throw new UnsupportedOperationException("Partition view is fixed-size");
         }
 
         @Override
@@ -406,7 +432,7 @@ public class SimpleArrayList<T> implements List<T> {
             if (index < 0 || index >= length_) {
                 throw new IndexOutOfBoundsException("Index: " + index + ", size: " + length_);
             }
-            return super.get(offset_ + index);
+            return parent_.get(offset_ + index);
         }
 
         @Override
@@ -415,13 +441,8 @@ public class SimpleArrayList<T> implements List<T> {
         }
 
         @Override
-        @SuppressWarnings("unchecked")
-        public K[] toArray() {
-            final Object[] copy = new Object[length_];
-            for (int i = 0; i < length_; i++) {
-                copy[i] = super.get(offset_ + i);
-            }
-            return (K[]) copy;
+        public Object[] toArray() {
+            return Arrays.copyOfRange(parent_.data_, offset_, offset_ + length_);
         }
     }
 }

@@ -26,6 +26,8 @@ import org.htmlunit.cyberneko.xerces.xni.XMLAttributes;
  */
 public class XMLAttributesImpl implements XMLAttributes {
 
+    private static final int MAX_POOLED_ATTRIBUTES = 64;
+
     private final ArrayList<Attribute> attributes_;
     private int length_;
 
@@ -101,7 +103,15 @@ public class XMLAttributesImpl implements XMLAttributes {
 
     @Override
     public void removeAllAttributes() {
+        final int prev = length_;
         length_ = 0;
+        for (int i = 0; i < prev; i++) {
+            clearSlot(attributes_.get(i));
+        }
+        if (attributes_.size() > MAX_POOLED_ATTRIBUTES) {
+            attributes_.subList(MAX_POOLED_ATTRIBUTES, attributes_.size()).clear();
+            attributes_.trimToSize();
+        }
     }
 
     @Override
@@ -113,7 +123,21 @@ public class XMLAttributesImpl implements XMLAttributes {
         if (attrIndex < last) {
             // Rotate removed slot to the end so it stays in the reusable pool without reallocation.
             final Attribute removed = attributes_.remove(attrIndex);
+            clearSlot(removed);
             attributes_.add(removed);
+        }
+        else {
+            clearSlot(attributes_.get(attrIndex));
+        }
+    }
+
+    private static void clearSlot(final Attribute attr) {
+        attr.name_.setValues(null, null, null, null);
+        attr.type_ = null;
+        attr.value_ = null;
+        attr.specified_ = false;
+        if (attr instanceof AttributeExt ext) {
+            ext.nonNormalizedValue_ = null;
         }
     }
 
@@ -465,6 +489,11 @@ public class XMLAttributesImpl implements XMLAttributes {
         @Override
         public void setSpecified(final int attrIndex, final boolean specified) {
             throw new UnsupportedOperationException("EmptyXMLAttributesImpl is immutable");
+        }
+
+        @Override
+        public ArrayList<Attribute> getAttributes() {
+            return new ArrayList<>(0);
         }
     }
 }

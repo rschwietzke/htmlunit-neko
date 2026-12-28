@@ -71,17 +71,25 @@ public class DOMImplementationImpl implements DOMImplementation {
             throw new DOMException(DOMException.NAMESPACE_ERR,
                     DOMMessageFormatter.formatMessage("NAMESPACE_ERR", null));
         }
+        if (!CoreDocumentImpl.isXMLName(qname, false)) {
+            throw new DOMException(DOMException.INVALID_CHARACTER_ERR,
+                    DOMMessageFormatter.formatMessage("INVALID_CHARACTER_ERR", null));
+        }
     }
 
     @Override
     public Document createDocument(final String namespaceURI, final String qualifiedName, final DocumentType doctype)
             throws DOMException {
+        if (namespaceURI != null && qualifiedName == null) {
+            throw new DOMException(DOMException.NAMESPACE_ERR,
+                    DOMMessageFormatter.formatMessage("NAMESPACE_ERR", null));
+        }
         if (doctype != null && doctype.getOwnerDocument() != null) {
             throw new DOMException(DOMException.WRONG_DOCUMENT_ERR,
                     DOMMessageFormatter.formatMessage("WRONG_DOCUMENT_ERR", null));
         }
         final CoreDocumentImpl doc = createDocument(doctype);
-        if (qualifiedName != null || namespaceURI != null) {
+        if (qualifiedName != null) {
             final Element root = doc.createElementNS(namespaceURI, qualifiedName);
             doc.appendChild(root);
         }

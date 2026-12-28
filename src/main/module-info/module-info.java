@@ -18,8 +18,8 @@
  * @since 5.0
  */
 module org.htmlunit.cyberneko {
-    requires java.xml;
-    requires jdk.xml.dom;
+    requires transitive java.xml;
+    requires transitive jdk.xml.dom;
 
     exports org.htmlunit.cyberneko;
     exports org.htmlunit.cyberneko.filters;

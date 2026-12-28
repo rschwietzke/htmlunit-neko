@@ -93,11 +93,20 @@ public class AbstractDOMParser extends AbstractXMLDocumentParser {
 
     protected void setDocumentClass(final Class<? extends DocumentImpl> documentClass) {
         fDocumentClass = documentClass != null ? documentClass : DocumentImpl.class;
+        if (fDocumentClass == DocumentImpl.class) {
+            fDocumentConstructor_ = null;
+            return;
+        }
         try {
-            fDocumentConstructor_ = fDocumentClass.getDeclaredConstructor();
+            fDocumentConstructor_ = fDocumentClass.getConstructor();
         }
         catch (final NoSuchMethodException ignored) {
-            fDocumentConstructor_ = null;
+            try {
+                fDocumentConstructor_ = fDocumentClass.getDeclaredConstructor();
+            }
+            catch (final NoSuchMethodException ex) {
+                fDocumentConstructor_ = null;
+            }
         }
     }
 
@@ -127,18 +136,28 @@ public class AbstractDOMParser extends AbstractXMLDocumentParser {
     public void startDocument(final XMLLocator locator, final String encoding,
             final NamespaceContext namespaceContext, final Augmentations augs) throws XNIException {
         locator_ = locator;
-        try {
-            if (fDocumentConstructor_ == null
-                    || fDocumentConstructor_.getDeclaringClass() != fDocumentClass) {
-                fDocumentConstructor_ = fDocumentClass.getDeclaredConstructor();
-            }
-            fDocumentImpl = fDocumentConstructor_.newInstance();
+        if (fDocumentClass == DocumentImpl.class) {
+            fDocumentImpl = new DocumentImpl();
         }
-        catch (final InstantiationException | IllegalAccessException
-                | InvocationTargetException | NoSuchMethodException e) {
-            throw new IllegalStateException(
-                    DOMMessageFormatter.formatMessage("CannotCreateDocumentClass",
-                            new Object[] {fDocumentClass.getName()}), e);
+        else {
+            try {
+                if (fDocumentConstructor_ == null
+                        || fDocumentConstructor_.getDeclaringClass() != fDocumentClass) {
+                    try {
+                        fDocumentConstructor_ = fDocumentClass.getConstructor();
+                    }
+                    catch (final NoSuchMethodException ignored) {
+                        fDocumentConstructor_ = fDocumentClass.getDeclaredConstructor();
+                    }
+                }
+                fDocumentImpl = fDocumentConstructor_.newInstance();
+            }
+            catch (final InstantiationException | IllegalAccessException
+                    | InvocationTargetException | NoSuchMethodException e) {
+                throw new IllegalStateException(
+                        DOMMessageFormatter.formatMessage("CannotCreateDocumentClass",
+                                new Object[] {fDocumentClass.getName()}), e);
+            }
         }
         fDocument = fDocumentImpl;
         fCurrentNode = fDocument;
@@ -263,25 +282,31 @@ public class AbstractDOMParser extends AbstractXMLDocumentParser {
     @Override
     public void endElement(final QName element, final Augmentations augs) throws XNIException {
         setCharacterData(false);
-        fCurrentNode = fCurrentNode.getParentNode();
+        if (fCurrentNode != null && fCurrentNode != fDocument) {
+            fCurrentNode = fCurrentNode.getParentNode();
+        }
     }
 
     @Override
     public void startCDATA(final Augmentations augs) throws XNIException {
-        setCharacterData(false);
+        if (fCreateCDATANodes) {
+            setCharacterData(false);
+        }
         fInCDATASection = true;
         fCurrentCDATASection = null;
     }
 
     @Override
     public void endCDATA(final Augmentations augs) throws XNIException {
-        if (fCreateCDATANodes && fCurrentCDATASection == null) {
-            final CDATASection cdata = fDocumentImpl.createCDATASection(fStringBuffer.toString());
-            fStringBuffer.clear();
-            fCurrentNode.appendChild(cdata);
-        }
-        else {
-            setCharacterData(false);
+        if (fCreateCDATANodes) {
+            if (fCurrentCDATASection == null) {
+                final CDATASection cdata = fDocumentImpl.createCDATASection(fStringBuffer.toString());
+                fStringBuffer.clear();
+                fCurrentNode.appendChild(cdata);
+            }
+            else {
+                setCharacterData(false);
+            }
         }
         fInCDATASection = false;
         fCurrentCDATASection = null;
@@ -289,12 +314,33 @@ public class AbstractDOMParser extends AbstractXMLDocumentParser {
 
     @Override
     public void endDocument(final Augmentations augs) throws XNIException {
+        if (fCurrentNode != null && fCurrentNode != fDocument) {
+            setCharacterData(false);
+        }
         fStringBuffer.clear();
         fFirstChunk = false;
+        fInCDATASection = false;
+        fCurrentCDATASection = null;
         if (fDocumentImpl != null) {
             fDocumentImpl.setErrorChecking(prevErrorChecking_);
         }
         fCurrentNode = null;
+        fBaseURIStack.clear();
+        locator_ = null;
+    }
+
+    @Override
+    void postParseCleanup() {
+        fStringBuffer.clear();
+        fFirstChunk = false;
+        fInCDATASection = false;
+        fCurrentCDATASection = null;
+        if (fDocumentImpl != null && fCurrentNode != null) {
+            fDocumentImpl.setErrorChecking(prevErrorChecking_);
+        }
+        fCurrentNode = null;
+        fBaseURIStack.clear();
+        locator_ = null;
     }
 
     protected final void handleBaseURI(final Node node) {

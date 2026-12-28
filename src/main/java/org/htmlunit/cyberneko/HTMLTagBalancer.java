@@ -117,27 +117,8 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         HTMLElements.XMP, HTMLElements.STYLE, HTMLElements.PLAINTEXT
     };
 
-    private static final Info[] CACHED_INFO_LOWER_XHTML = new Info[HTMLElements.UNKNOWN];
-    private static final Info[] CACHED_INFO_LOWER_NULL = new Info[HTMLElements.UNKNOWN];
-    private static final Info[] CACHED_INFO_UPPER_XHTML = new Info[HTMLElements.UNKNOWN];
-    private static final Info[] CACHED_INFO_UPPER_NULL = new Info[HTMLElements.UNKNOWN];
-
-    static {
-        final Element[] defaults = HTMLElements.defaultElementsByCode();
-        for (int code = 0; code < HTMLElements.UNKNOWN; code++) {
-            final Element el = defaults[code];
-            if (el != null && el.lowercaseName != null && !el.lowercaseName.isEmpty()) {
-                CACHED_INFO_LOWER_XHTML[code] = new Info(el,
-                        new QName(null, el.lowercaseName, el.lowercaseName, NamespaceBinder.XHTML_1_0_URI));
-                CACHED_INFO_LOWER_NULL[code] = new Info(el,
-                        new QName(null, el.lowercaseName, el.lowercaseName, null));
-                CACHED_INFO_UPPER_XHTML[code] = new Info(el,
-                        new QName(null, el.name, el.name, NamespaceBinder.XHTML_1_0_URI));
-                CACHED_INFO_UPPER_NULL[code] = new Info(el,
-                        new QName(null, el.name, el.name, null));
-            }
-        }
-    }
+    private static final int MAX_BUFFERED_PRE_BODY_ENTRIES = 1024;
+    private static final int MAX_BUFFERED_PRE_BODY_CHARS = 65_536;
 
     // ---- protected fields matching api_spec ----
     protected boolean fNamespaces;
@@ -181,7 +162,29 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
     private int fMaxContextSearchDepth_ = DEFAULT_MAX_CONTEXT_SEARCH_DEPTH;
     private int fMaxElementDepth_ = DEFAULT_MAX_ELEMENT_DEPTH;
 
+    private static final Info[] CACHED_LOWER_XHTML = new Info[HTMLElements.UNKNOWN];
+    private static final Info[] CACHED_LOWER_NULL = new Info[HTMLElements.UNKNOWN];
+    private static final Info[] CACHED_UPPER_XHTML = new Info[HTMLElements.UNKNOWN];
+    private static final Info[] CACHED_UPPER_NULL = new Info[HTMLElements.UNKNOWN];
+
+    static {
+        for (short code = 0; code < HTMLElements.UNKNOWN; code++) {
+            final Element el = HTMLElements.defaultElementByCode(code);
+            if (el != null && el.code == code) {
+                CACHED_LOWER_XHTML[code] = new Info(el,
+                        new ImmutableQName(null, el.lowercaseName, el.lowercaseName, NamespaceBinder.XHTML_1_0_URI));
+                CACHED_LOWER_NULL[code] = new Info(el,
+                        new ImmutableQName(null, el.lowercaseName, el.lowercaseName, null));
+                CACHED_UPPER_XHTML[code] = new Info(el,
+                        new ImmutableQName(null, el.name, el.name, NamespaceBinder.XHTML_1_0_URI));
+                CACHED_UPPER_NULL[code] = new Info(el,
+                        new ImmutableQName(null, el.name, el.name, null));
+            }
+        }
+    }
+
     private final QName fTempQName_ = new QName();
+    private final QName fEmitQName_ = new QName();
     private final LostText fLostText_ = new LostText();
     private List<AfterHeadEntry> fAfterHeadEntries_;
     private boolean fSeenHeadElementEnd_;
@@ -250,11 +253,19 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
 
     @Override
     public String[] getRecognizedFeatures() {
+        return RECOGNIZED_FEATURES.clone();
+    }
+
+    static String[] recognizedFeaturesInternal() {
         return RECOGNIZED_FEATURES;
     }
 
     @Override
     public String[] getRecognizedProperties() {
+        return RECOGNIZED_PROPERTIES.clone();
+    }
+
+    static String[] recognizedPropertiesInternal() {
         return RECOGNIZED_PROPERTIES;
     }
 
@@ -292,18 +303,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         fMaxElementDepth_ = parsePositiveInt(manager.getProperty(MAX_ELEMENT_DEPTH),
                 DEFAULT_MAX_ELEMENT_DEPTH, MAX_ELEMENT_DEPTH);
 
-        fElementStack.clear();
-        fFormattingStack.clear();
-        fLostText_.clear();
-        if (fAfterHeadEntries_ != null) {
-            fAfterHeadEntries_.clear();
-        }
-        if (fReopenList_ != null) {
-            fReopenList_.clear();
-        }
-        if (fPendingReopen_ != null) {
-            fPendingReopen_.clear();
-        }
+        cleanup();
 
         fSeenAnything = false;
         fSeenDoctype = false;
@@ -326,17 +326,32 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         fSkipNewlineAfterIgnoredHeadEnd_ = false;
         fSawIgnoredHeadEnd_ = false;
         fHeadClosedByHtmlEnd_ = false;
-        fDeferredIgnoredHeadEndQName_ = null;
-        fDeferredIgnoredHeadEndAugs_ = null;
-        fHeadEndAugs_ = null;
-        fBodyEndAugs_ = null;
-        fHtmlEndAugs_ = null;
         fSeenRealElement_ = false;
         fForcedDepth_ = 0;
         fForcedStartElement_ = false;
         fForcedEndElement_ = false;
         fFragmentContextDepth_ = 0;
         fInRawTextContext_ = false;
+    }
+
+    void cleanup() {
+        fElementStack.clear();
+        fFormattingStack.clear();
+        fLostText_.clear();
+        if (fAfterHeadEntries_ != null) {
+            fAfterHeadEntries_.clear();
+        }
+        if (fReopenList_ != null) {
+            fReopenList_.clear();
+        }
+        if (fPendingReopen_ != null) {
+            fPendingReopen_.clear();
+        }
+        fDeferredIgnoredHeadEndQName_ = null;
+        fDeferredIgnoredHeadEndAugs_ = null;
+        fHeadEndAugs_ = null;
+        fBodyEndAugs_ = null;
+        fHtmlEndAugs_ = null;
     }
 
     @Override
@@ -438,12 +453,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
     @Override
     public void startDocument(final XMLLocator locator, final String encoding,
             final NamespaceContext namespaceContext, final Augmentations augs) throws XNIException {
-        fElementStack.clear();
-        fFormattingStack.clear();
-        fLostText_.clear();
-        if (fAfterHeadEntries_ != null) {
-            fAfterHeadEntries_.clear();
-        }
+        cleanup();
         fSeenAnything = false;
         fSeenDoctype = false;
         fSeenRootElement = false;
@@ -465,12 +475,10 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         fSkipNewlineAfterIgnoredHeadEnd_ = false;
         fSawIgnoredHeadEnd_ = false;
         fHeadClosedByHtmlEnd_ = false;
-        fDeferredIgnoredHeadEndQName_ = null;
-        fDeferredIgnoredHeadEndAugs_ = null;
-        fHeadEndAugs_ = null;
-        fBodyEndAugs_ = null;
-        fHtmlEndAugs_ = null;
         fSeenRealElement_ = false;
+        fForcedDepth_ = 0;
+        fForcedStartElement_ = false;
+        fForcedEndElement_ = false;
         fFragmentContextDepth_ = 0;
         fInRawTextContext_ = false;
 
@@ -773,8 +781,8 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                 }
                 fElementStack.push(createInfo(element, elem, attrs));
                 callStartElement(elem, attrs, augs);
-                if (element.isFormatting() && fFormattingStack.length < fMaxAdoptionDepth_) {
-                    fFormattingStack.push(new Info(element, elem, attrs));
+                if (element.isFormatting()) {
+                    pushFormattingElement(element, elem, attrs);
                 }
                 return;
             }
@@ -1218,8 +1226,8 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         }
 
         pushAndEmitStart(element, elem, attrs, augs);
-        if (element.isFormatting() && fFormattingStack.length < fMaxAdoptionDepth_) {
-            fFormattingStack.push(new Info(element, elem, attrs));
+        if (element.isFormatting()) {
+            pushFormattingElement(element, elem, attrs);
         }
     }
 
@@ -1647,33 +1655,44 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
             }
             else if (!whitespaceOnly) {
                 if (!fSeenRootElement) {
-                    fLostText_.add(text, augs);
-                    return;
-                }
-                fSeenAnything = true;
-                if (fSeenHeadElement) {
-                    final int wsEnd = countLeadingHtmlWhitespace(text);
-                    flushAfterHeadEntries();
-                    if (wsEnd > 0 && fDocumentHandler_ != null) {
-                        final char[] chars = text.getChars();
-                        final XMLString ws = new XMLString().append(chars, 0, wsEnd);
-                        fDocumentHandler_.characters(ws, augs);
+                    if (!fIgnoreOutsideContent
+                            && (fLostText_.size() >= MAX_BUFFERED_PRE_BODY_ENTRIES
+                                    || fLostText_.totalChars() >= MAX_BUFFERED_PRE_BODY_CHARS)) {
                         forceStartBody();
-                        final XMLString rest = new XMLString().append(chars, wsEnd, chars.length - wsEnd);
-                        fDocumentHandler_.characters(rest, augs);
+                    }
+                    else {
+                        if (!fIgnoreOutsideContent || fLostText_.totalChars() < MAX_BUFFERED_PRE_BODY_CHARS) {
+                            fLostText_.add(text, augs);
+                        }
                         return;
                     }
                 }
                 else {
-                    flushAfterHeadEntries();
+                    fSeenAnything = true;
+                    if (fSeenHeadElement) {
+                        final int wsEnd = countLeadingHtmlWhitespace(text);
+                        flushAfterHeadEntries();
+                        if (wsEnd > 0 && fDocumentHandler_ != null) {
+                            final char[] chars = text.getChars();
+                            final XMLString ws = new XMLString().append(chars, 0, wsEnd);
+                            fDocumentHandler_.characters(ws, augs);
+                            forceStartBody();
+                            final XMLString rest = new XMLString().append(chars, wsEnd, chars.length - wsEnd);
+                            fDocumentHandler_.characters(rest, augs);
+                            return;
+                        }
+                    }
+                    else {
+                        flushAfterHeadEntries();
+                    }
+                    forceStartBody();
                 }
-                forceStartBody();
             }
             else {
                 if (fSeenHeadElement) {
                     bufferAfterHead(text, augs, false, null);
                 }
-                else if (!fSeenRootElement) {
+                else if (!fSeenRootElement && fLostText_.totalChars() < MAX_BUFFERED_PRE_BODY_CHARS) {
                     fLostText_.add(text, augs);
                 }
                 return;
@@ -1711,7 +1730,8 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
             if (c == HTMLElements.SVG) {
                 return true;
             }
-            if ("foreignobject".equalsIgnoreCase(fElementStack.data[i].qname.getRawname())) {
+            final String raw = fElementStack.data[i].qname.getRawname();
+            if ("foreignobject".equalsIgnoreCase(raw) || "desc".equalsIgnoreCase(raw)) {
                 return false;
             }
         }
@@ -1747,13 +1767,17 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         if (fReopenList_ == null || fReopenList_.isEmpty()) {
             return false;
         }
+        boolean reopened = false;
         for (int i = fReopenList_.size() - 1; i >= 0; i--) {
-            final Info info = fReopenList_.get(i);
-            final XMLAttributes attrs = info.attributes != null ? info.attributes : EMPTY_ATTRS;
-            pushAndEmitStart(info.element, info.qname, attrs, synthesizedAugs());
+            if (!isElementDepthExceeded()) {
+                final Info info = fReopenList_.get(i);
+                final XMLAttributes attrs = info.attributes != null ? info.attributes : EMPTY_ATTRS;
+                pushAndEmitStart(info.element, info.qname, attrs, synthesizedAugs());
+                reopened = true;
+            }
         }
         fReopenList_.clear();
-        return true;
+        return reopened;
     }
 
     protected Element getElement(final QName elementName) {
@@ -1774,14 +1798,16 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
     protected final void callStartElement(final QName element, final XMLAttributes attrs,
             final Augmentations augs) throws XNIException {
         if (fDocumentHandler_ != null) {
-            fDocumentHandler_.startElement(element, attrs, augs);
+            fEmitQName_.setValues(element);
+            fDocumentHandler_.startElement(fEmitQName_, attrs, augs);
         }
     }
 
     protected final void callEndElement(final QName element,
             final Augmentations augs) throws XNIException {
         if (fDocumentHandler_ != null) {
-            fDocumentHandler_.endElement(element, augs);
+            fEmitQName_.setValues(element);
+            fDocumentHandler_.endElement(fEmitQName_, augs);
         }
     }
 
@@ -1852,10 +1878,64 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         for (int i = fPendingReopen_.size() - 1; i >= 0; i--) {
             if (fPendingReopen_.get(i).element.code == elemCode) {
                 fPendingReopen_.remove(i);
+                removeFromFormattingStack(elemCode);
                 return true;
             }
         }
         return false;
+    }
+
+    private void pushFormattingElement(final Element element, final QName elem, final XMLAttributes attrs) {
+        // HTML5 Noah's Ark rule: keep at most 3 active formatting elements with identical name and attributes.
+        int sameCount = 0;
+        int oldestMatchIdx = -1;
+        for (int i = fFormattingStack.length - 1; i >= 0; i--) {
+            final Info existing = fFormattingStack.data[i];
+            if (existing == null) {
+                break;
+            }
+            if (existing.element.code == element.code
+                    && existing.qname.getRawname().equals(elem.getRawname())
+                    && hasSameAttributes(existing.attributes, attrs)) {
+                sameCount++;
+                oldestMatchIdx = i;
+                if (sameCount >= 3) {
+                    break;
+                }
+            }
+        }
+        if (sameCount >= 3 && oldestMatchIdx >= 0) {
+            final int move = fFormattingStack.length - oldestMatchIdx - 1;
+            if (move > 0) {
+                System.arraycopy(fFormattingStack.data, oldestMatchIdx + 1,
+                        fFormattingStack.data, oldestMatchIdx, move);
+            }
+            fFormattingStack.data[--fFormattingStack.length] = null;
+        }
+        if (fFormattingStack.length < fMaxAdoptionDepth_) {
+            fFormattingStack.push(new Info(element, elem, attrs));
+        }
+    }
+
+    private static boolean hasSameAttributes(final XMLAttributes a, final XMLAttributes b) {
+        final int lenA = a != null ? a.getLength() : 0;
+        final int lenB = b != null ? b.getLength() : 0;
+        if (lenA != lenB) {
+            return false;
+        }
+        for (int i = 0; i < lenA; i++) {
+            final String qn = a.getQName(i);
+            final int idxB = b.getIndex(qn);
+            if (idxB < 0) {
+                return false;
+            }
+            final String valA = a.getValue(i);
+            final String valB = b.getValue(idxB);
+            if (valA == null ? valB != null : !valA.equals(valB)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static int countLeadingHtmlWhitespace(final XMLString text) {
@@ -1881,26 +1961,30 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                         || fElementStack.isOpen(HTMLElements.A)
                         || fElementStack.isOpen(HTMLElements.NOBR));
         if (!needAttrs && element.code >= 0 && element.code < HTMLElements.UNKNOWN
-                && elem.getPrefix() == null) {
+                && elem.getPrefix() == null
+                && element == HTMLElements.defaultElementByCode(element.code)) {
             final String uri = elem.getUri();
             final String raw = elem.getRawname();
-            final Info candidate;
-            if (NamespaceBinder.XHTML_1_0_URI.equals(uri)) {
-                candidate = raw.equals(element.lowercaseName)
-                        ? CACHED_INFO_LOWER_XHTML[element.code]
-                        : raw.equals(element.name) ? CACHED_INFO_UPPER_XHTML[element.code] : null;
+            final String local = elem.getLocalpart();
+            final Info[] cache;
+            if (uri == null) {
+                cache = raw.equals(element.lowercaseName) && element.lowercaseName.equals(local)
+                        ? CACHED_LOWER_NULL
+                        : (raw.equals(element.name) && element.name.equals(local) ? CACHED_UPPER_NULL : null);
             }
-            else if (uri == null) {
-                candidate = raw.equals(element.lowercaseName)
-                        ? CACHED_INFO_LOWER_NULL[element.code]
-                        : raw.equals(element.name) ? CACHED_INFO_UPPER_NULL[element.code] : null;
+            else if (NamespaceBinder.XHTML_1_0_URI.equals(uri)) {
+                cache = raw.equals(element.lowercaseName) && element.lowercaseName.equals(local)
+                        ? CACHED_LOWER_XHTML
+                        : (raw.equals(element.name) && element.name.equals(local) ? CACHED_UPPER_XHTML : null);
             }
             else {
-                candidate = null;
+                cache = null;
             }
-            if (candidate != null && candidate.element == element
-                    && candidate.qname.getLocalpart().equals(elem.getLocalpart())) {
-                return candidate;
+            if (cache != null) {
+                final Info cached = cache[element.code];
+                if (cached != null) {
+                    return cached;
+                }
             }
         }
         return new Info(element, elem, needAttrs ? attrs : null);
@@ -2044,7 +2128,8 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                     HTMLElements.OL, HTMLElements.P, HTMLElements.PRE, HTMLElements.RUBY,
                     HTMLElements.S, HTMLElements.SMALL, HTMLElements.SPAN, HTMLElements.STRONG,
                     HTMLElements.STRIKE, HTMLElements.SUB, HTMLElements.SUP,
-                    HTMLElements.TT, HTMLElements.U, HTMLElements.UL, HTMLElements.VAR -> true;
+                    HTMLElements.TT, HTMLElements.U,
+                    HTMLElements.UL, HTMLElements.VAR -> true;
             default -> false;
         };
     }
@@ -2101,6 +2186,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                 }
                 if (openCode == HTMLElements.TABLE || openCode == HTMLElements.TD
                         || openCode == HTMLElements.TH || openCode == HTMLElements.CAPTION
+                        || openCode == HTMLElements.TEMPLATE
                         || openCode == HTMLElements.HTML || openCode == HTMLElements.BODY) {
                     break;
                 }
@@ -2332,10 +2418,19 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
             }
             final boolean crossHeading = isHeading(code)
                     || code == HTMLElements.BODY || code == HTMLElements.HTML;
+            final boolean crossTable = isTableSubElement(code) || code == HTMLElements.TABLE
+                    || code == HTMLElements.BODY || code == HTMLElements.HTML;
             for (int i = fElementStack.length - 1; i >= minIdx; i--) {
                 final short c = fElementStack.data[i].element.code;
                 if (c == code) {
                     return i;
+                }
+                if (c == HTMLElements.TEMPLATE) {
+                    return -1;
+                }
+                if (!crossTable && (c == HTMLElements.TABLE || c == HTMLElements.TD
+                        || c == HTMLElements.TH || c == HTMLElements.CAPTION)) {
+                    return -1;
                 }
                 if (!crossHeading && isHeading(c)) {
                     return -1;
@@ -2344,6 +2439,9 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
             return -1;
         }
         for (int i = fElementStack.length - 1; i >= minIdx; i--) {
+            if (fElementStack.data[i].element.code == HTMLElements.TEMPLATE) {
+                return -1;
+            }
             if (fElementStack.data[i].qname.getRawname().equalsIgnoreCase(rawname)) {
                 return i;
             }
@@ -2444,6 +2542,9 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         }
         fAfterHeadEntries_.add(new AfterHeadEntry(text.clone(),
                 augs != null ? augs.clone() : null, isComment, target));
+        if (fAfterHeadEntries_.size() >= MAX_BUFFERED_PRE_BODY_ENTRIES) {
+            forceStartBody();
+        }
     }
 
     private void flushAfterHeadEntries() {
@@ -2583,11 +2684,53 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         }
     }
 
+    /** Immutable {@link QName} used inside shared static {@link Info} descriptors. */
+    private static final class ImmutableQName extends QName {
+        ImmutableQName(final String prefix, final String localpart, final String rawname, final String uri) {
+            super(prefix, localpart, rawname, uri);
+        }
+
+        @Override
+        public void setPrefix(final String prefix) {
+            throw new UnsupportedOperationException("Shared QName is immutable");
+        }
+
+        @Override
+        public void setRawname(final String rawname) {
+            throw new UnsupportedOperationException("Shared QName is immutable");
+        }
+
+        @Override
+        public void setUri(final String uri) {
+            throw new UnsupportedOperationException("Shared QName is immutable");
+        }
+
+        @Override
+        public void setValues(final QName qname) {
+            throw new UnsupportedOperationException("Shared QName is immutable");
+        }
+
+        @Override
+        public void setValues(final String prefix, final String localpart, final String rawname, final String uri) {
+            throw new UnsupportedOperationException("Shared QName is immutable");
+        }
+
+        @Override
+        public QName splitQName() {
+            throw new UnsupportedOperationException("Shared QName is immutable");
+        }
+    }
+
     /** Open-element descriptor storing metadata, deep-copied {@link QName}, and optional attributes. */
     public static class Info {
         public final Element element;
         public final QName qname;
         public XMLAttributes attributes;
+
+        Info(final Element element, final ImmutableQName immutableQName) {
+            this.element = element;
+            this.qname = immutableQName;
+        }
 
         public Info(final Element element, final QName qname) {
             this(element, qname, null);
@@ -2602,7 +2745,8 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                 final QName attrName = new QName();
                 for (int i = 0; i < len; i++) {
                     attributes.getName(i, attrName);
-                    copy.addAttribute(attrName, attributes.getType(i), attributes.getValue(i));
+                    copy.addAttribute(attrName, attributes.getType(i), attributes.getValue(i),
+                            attributes.getNonNormalizedValue(i), attributes.isSpecified(i));
                 }
                 this.attributes = copy;
             }

@@ -139,7 +139,12 @@ public class ElementImpl extends ParentNode implements Element, TypeInfo {
     @Override
     public void removeAttribute(final String name) {
         if (attributes_ != null) {
-            attributes_.internalRemoveNamedItem(name, false);
+            if (attributes_.internalRemoveNamedItem(name, false) == null) {
+                final Attr attr = getAttributeNode(name);
+                if (attr != null) {
+                    attributes_.removeItem(attr);
+                }
+            }
         }
     }
 
@@ -181,17 +186,21 @@ public class ElementImpl extends ParentNode implements Element, TypeInfo {
         if (attributes_ == null) {
             return "";
         }
-        final Attr attr = (Attr) attributes_.getNamedItemNS(namespaceURI, localName);
+        final Attr attr = getAttributeNodeNS(namespaceURI, localName);
         return attr != null ? attr.getValue() : "";
     }
 
     @Override
     public void setAttributeNS(final String namespaceURI, final String qualifiedName, final String value) {
+        if (qualifiedName == null) {
+            throw new DOMException(DOMException.NAMESPACE_ERR,
+                    DOMMessageFormatter.formatMessage("NAMESPACE_ERR", null));
+        }
         final String local = extractLocalName(qualifiedName);
         AttrImpl attr = attributes_ != null
-                ? (AttrImpl) attributes_.getNamedItemNS(namespaceURI, local) : null;
+                ? (AttrImpl) getAttributeNodeNS(namespaceURI, local) : null;
         if (attr == null) {
-            attr = (AttrImpl) ownerDocument.createAttributeNS(namespaceURI, qualifiedName, local);
+            attr = (AttrImpl) ownerDocument.createAttributeNS(namespaceURI, qualifiedName);
             attr.setValue(value);
             if (attributes_ == null) {
                 attributes_ = new AttributeMap(this);
@@ -199,6 +208,10 @@ public class ElementImpl extends ParentNode implements Element, TypeInfo {
             attributes_.setNamedItemNS(attr);
         }
         else {
+            if (attr instanceof AttrNSImpl attrNS && !qualifiedName.equals(attr.getNodeName())) {
+                final int colon = qualifiedName.indexOf(':');
+                attrNS.setPrefix(colon < 0 ? null : qualifiedName.substring(0, colon));
+            }
             attr.setValue(value);
         }
     }
@@ -206,7 +219,12 @@ public class ElementImpl extends ParentNode implements Element, TypeInfo {
     @Override
     public void removeAttributeNS(final String namespaceURI, final String localName) {
         if (attributes_ != null) {
-            attributes_.internalRemoveNamedItemNS(namespaceURI, localName, false);
+            if (attributes_.internalRemoveNamedItemNS(namespaceURI, localName, false) == null) {
+                final Attr attr = getAttributeNodeNS(namespaceURI, localName);
+                if (attr != null) {
+                    attributes_.removeItem(attr);
+                }
+            }
         }
     }
 
@@ -230,12 +248,12 @@ public class ElementImpl extends ParentNode implements Element, TypeInfo {
 
     @Override
     public boolean hasAttribute(final String name) {
-        return attributes_ != null && attributes_.getNamedItem(name) != null;
+        return getAttributeNode(name) != null;
     }
 
     @Override
     public boolean hasAttributeNS(final String namespaceURI, final String localName) {
-        return attributes_ != null && attributes_.getNamedItemNS(namespaceURI, localName) != null;
+        return getAttributeNodeNS(namespaceURI, localName) != null;
     }
 
     @Override
@@ -327,6 +345,17 @@ public class ElementImpl extends ParentNode implements Element, TypeInfo {
     @Override
     public TypeInfo getSchemaTypeInfo() {
         return this;
+    }
+
+    @Override
+    void normalizeNode() {
+        super.normalizeNode();
+        if (attributes_ != null) {
+            final int len = attributes_.getLength();
+            for (int i = 0; i < len; i++) {
+                attributes_.item(i).normalize();
+            }
+        }
     }
 
     void moveSpecifiedAttributes(final ElementImpl el) {

@@ -50,7 +50,7 @@ public class HTMLWriterFilter extends DefaultFilter {
     private boolean fPrintChars_ = true;
     private boolean fNormalize_ = true;
     private int fInRawText_;
-    private boolean fInEscapableRawText_;
+    private int fInEscapableRawText_;
 
     public HTMLWriterFilter() {
         this(new OutputStreamWriter(new java.io.FileOutputStream(java.io.FileDescriptor.out),
@@ -86,8 +86,9 @@ public class HTMLWriterFilter extends DefaultFilter {
         fSeenRootElement_ = false;
         fElementDepth_ = 0;
         fPrintChars_ = true;
+        fNormalize_ = true;
         fInRawText_ = 0;
-        fInEscapableRawText_ = false;
+        fInEscapableRawText_ = 0;
         super.startDocument(locator, encoding, nscontext, augs);
     }
 
@@ -112,13 +113,13 @@ public class HTMLWriterFilter extends DefaultFilter {
         fSeenRootElement_ = true;
         fElementDepth_++;
         final String rawname = element.getRawname();
-        fNormalize_ = !isRawTextOrPre(rawname);
+        fNormalize_ = !isRawText(rawname);
         printStartElement(element, attributes, false);
         if (isNonEscapedRawText(rawname)) {
             fInRawText_++;
         }
         else if (isEscapableRawText(rawname)) {
-            fInEscapableRawText_ = true;
+            fInEscapableRawText_++;
         }
         super.startElement(element, attributes, augs);
     }
@@ -135,7 +136,7 @@ public class HTMLWriterFilter extends DefaultFilter {
     public void characters(final XMLString text, final Augmentations augs) throws XNIException {
         if (fPrintChars_) {
             final boolean normalize = fNormalize_ && fInRawText_ == 0;
-            printCharacters(text, fInRawText_ == 0 && (normalize || fInEscapableRawText_));
+            printCharacters(text, fInRawText_ == 0 && (normalize || fInEscapableRawText_ > 0));
             fPrinter_.flush();
         }
         super.characters(text, augs);
@@ -148,10 +149,10 @@ public class HTMLWriterFilter extends DefaultFilter {
         if (isNonEscapedRawText(rawname) && fInRawText_ > 0) {
             fInRawText_--;
         }
-        else if (isEscapableRawText(rawname)) {
-            fInEscapableRawText_ = false;
+        else if (isEscapableRawText(rawname) && fInEscapableRawText_ > 0) {
+            fInEscapableRawText_--;
         }
-        fNormalize_ = true;
+        fNormalize_ = fInRawText_ == 0;
         printEndElement(element);
         super.endElement(element, augs);
     }
@@ -275,9 +276,9 @@ public class HTMLWriterFilter extends DefaultFilter {
         return fNormalize_;
     }
 
-    private boolean isRawTextOrPre(final String name) {
+    private boolean isRawText(final String name) {
         final HTMLElements.Element elem = htmlElements_.getElement(name);
-        return elem != null && (elem.code == HTMLElements.PRE || elem.code == HTMLElements.SCRIPT
+        return elem != null && (elem.code == HTMLElements.SCRIPT
                 || elem.code == HTMLElements.STYLE || elem.code == HTMLElements.TEXTAREA
                 || elem.code == HTMLElements.TITLE || elem.code == HTMLElements.XMP
                 || elem.code == HTMLElements.PLAINTEXT);

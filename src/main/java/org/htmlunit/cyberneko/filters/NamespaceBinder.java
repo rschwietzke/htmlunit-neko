@@ -237,10 +237,10 @@ public class NamespaceBinder extends DefaultFilter {
             if (anamelen >= 5) {
                 final char c0 = rawname.charAt(0);
                 if ((c0 == 'x' || c0 == 'X')
-                        && (anamelen == 5 || rawname.charAt(5) == ':')
+                        && (anamelen == 5 || (anamelen >= 6 && rawname.charAt(5) == ':'))
                         && rawname.regionMatches(true, 0, "xmlns", 0, 5)) {
-                    final String prefix = anamelen == 5 ? ""
-                            : modifyName(rawname.substring(6), fNamesElems_);
+                    final String local = anamelen == 5 ? "xmlns" : rawname.substring(6);
+                    final String prefix = anamelen == 5 ? "" : modifyName(local, fNamesElems_);
                     String uri = attrs.getValue(i);
                     if (uri == null || uri.isEmpty()) {
                         uri = null;
@@ -248,10 +248,12 @@ public class NamespaceBinder extends DefaultFilter {
                     else if (fOverrideNamespaces_ && prefix.isEmpty()) {
                         uri = fNamespacesURI_;
                     }
-                    fNamespaceContext_.declarePrefix(prefix, uri);
-                    fNamespaceDeclSeen_ = true;
-                    fQName_.setValues(anamelen == 5 ? "" : "xmlns",
-                            anamelen == 5 ? "xmlns" : rawname.substring(6), rawname, XMLNS_URI);
+                    if (!("xmlns".equalsIgnoreCase(prefix)
+                            || ("xml".equalsIgnoreCase(prefix) && !XML_URI.equals(uri)))) {
+                        fNamespaceContext_.declarePrefix(prefix, uri);
+                        fNamespaceDeclSeen_ = true;
+                    }
+                    fQName_.setValues(anamelen == 5 ? "" : "xmlns", local, rawname, XMLNS_URI);
                     attrs.setName(i, fQName_);
                 }
             }
@@ -287,7 +289,10 @@ public class NamespaceBinder extends DefaultFilter {
                     final String prefix = rawname.substring(0, colon);
                     final String localpart = rawname.substring(colon + 1);
                     if (!"xmlns".equalsIgnoreCase(prefix)) {
-                        final String uri = fNamespaceContext_.getURI(prefix);
+                        String uri = fNamespaceContext_.getURI(prefix);
+                        if (uri == null && fNamesElems_ != NAMES_NO_CHANGE) {
+                            uri = fNamespaceContext_.getURI(modifyName(prefix, fNamesElems_));
+                        }
                         if (uri != null) {
                             fQName_.setValues(prefix, localpart, rawname, uri);
                             attrs.setName(i, fQName_);
@@ -322,9 +327,7 @@ public class NamespaceBinder extends DefaultFilter {
         private Entry[] fEntries_ = new Entry[10];
 
         public NamespaceSupport() {
-            pushContext();
-            declarePrefix("xml", XML_URI);
-            declarePrefix("xmlns", XMLNS_URI);
+            reset();
         }
 
         @Override
@@ -343,7 +346,7 @@ public class NamespaceBinder extends DefaultFilter {
 
         @Override
         public int getDeclaredPrefixCount() {
-            return fTop_ > 0 ? fLevels_[fTop_] - fLevels_[fTop_ - 1] : fLevels_[0];
+            return fTop_ > 0 ? fLevels_[fTop_] - fLevels_[fTop_ - 1] : 0;
         }
 
         @Override
@@ -363,6 +366,7 @@ public class NamespaceBinder extends DefaultFilter {
             fLevels_[0] = 0;
             declarePrefix("xml", XML_URI);
             declarePrefix("xmlns", XMLNS_URI);
+            pushContext();
         }
 
         @Override
@@ -375,7 +379,7 @@ public class NamespaceBinder extends DefaultFilter {
 
         @Override
         public void popContext() {
-            if (fTop_ > 0) {
+            if (fTop_ > 1) {
                 final int newEnd = fLevels_[fTop_ - 1];
                 final int oldEnd = fLevels_[fTop_];
                 if (oldEnd > newEnd) {
@@ -387,6 +391,12 @@ public class NamespaceBinder extends DefaultFilter {
 
         @Override
         public boolean declarePrefix(final String prefix, final String uri) {
+            if ("xmlns".equals(prefix) && !XMLNS_URI.equals(uri)) {
+                return false;
+            }
+            if ("xml".equals(prefix) && !XML_URI.equals(uri)) {
+                return false;
+            }
             final int start = fTop_ > 0 ? fLevels_[fTop_ - 1] : 0;
             final int end = fLevels_[fTop_];
             for (int i = start; i < end; i++) {

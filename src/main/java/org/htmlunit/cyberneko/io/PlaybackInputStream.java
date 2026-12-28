@@ -17,6 +17,7 @@ package org.htmlunit.cyberneko.io;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Arrays;
+import java.util.Objects;
 
 /**
  * {@link InputStream} wrapper that inspects the leading bytes for a Unicode BOM and optionally
@@ -199,6 +200,7 @@ public final class PlaybackInputStream extends InputStream {
 
     @Override
     public int read(final byte[] array, final int off, final int len) throws IOException {
+        Objects.checkFromIndexSize(off, len, array.length);
         if (len == 0) {
             return 0;
         }
@@ -212,9 +214,14 @@ public final class PlaybackInputStream extends InputStream {
                     pushback_ = null;
                 }
                 if (toCopy < len && pushback_ == null && !recording_) {
-                    final int extra = in_.read(array, off + toCopy, len - toCopy);
-                    if (extra > 0) {
-                        return toCopy + extra;
+                    try {
+                        final int extra = in_.read(array, off + toCopy, len - toCopy);
+                        if (extra > 0) {
+                            return toCopy + extra;
+                        }
+                    }
+                    catch (final IOException ignored) {
+                        return toCopy;
                     }
                 }
                 return toCopy;
@@ -227,7 +234,13 @@ public final class PlaybackInputStream extends InputStream {
             offset_ += toCopy;
             // Avoid returning a tiny 2-3 byte BOM-probe chunk when caller asked for more bytes.
             if (toCopy < len && offset_ == length_ && recording_ && length_ < maxPlaybackBytes_) {
-                final int extra = in_.read(array, off + toCopy, len - toCopy);
+                final int extra;
+                try {
+                    extra = in_.read(array, off + toCopy, len - toCopy);
+                }
+                catch (final IOException ignored) {
+                    return toCopy;
+                }
                 if (extra > 0) {
                     if (length_ > maxPlaybackBytes_ - extra) {
                         disableRecording();
@@ -268,6 +281,9 @@ public final class PlaybackInputStream extends InputStream {
 
     private void storeProbeBytes(final byte... bytes) {
         if (!recording_ || bytes.length > maxPlaybackBytes_) {
+            if (bytes.length > maxPlaybackBytes_) {
+                disableRecording();
+            }
             pushback_ = bytes;
             pushbackOffset_ = 0;
             pushbackLength_ = bytes.length;

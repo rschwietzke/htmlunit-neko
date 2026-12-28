@@ -58,10 +58,12 @@ public class HTMLConfiguration implements XMLParserConfiguration {
     private static final String ERROR_HANDLER = "http://apache.org/xml/properties/internal/error-handler";
     protected static final String ERROR_DOMAIN = "http://cyberneko.org/html";
 
+    private static final String BALANCE_TAGS = "http://cyberneko.org/html/features/balance-tags";
     private static final String ERROR_MESSAGES_BUNDLE = "org.htmlunit.cyberneko.res.ErrorMessages";
 
     private final HTMLElementsProvider htmlElementsProvider_;
     private final List<HTMLComponent> htmlComponents_ = new ArrayList<>(4);
+    private final List<HTMLComponent> filterComponents_ = new ArrayList<>(2);
     private final Set<String> recognizedFeatures_ = new HashSet<>(32);
     private final Set<String> recognizedProperties_ = new HashSet<>(32);
     private final Map<String, Boolean> features_ = new HashMap<>(32);
@@ -90,13 +92,15 @@ public class HTMLConfiguration implements XMLParserConfiguration {
             NAMESPACES,
             AUGMENTATIONS,
             REPORT_ERRORS,
-            SIMPLE_ERROR_FORMAT
+            SIMPLE_ERROR_FORMAT,
+            BALANCE_TAGS
         };
         addRecognizedFeatures(baseFeatures);
         features_.put(NAMESPACES, Boolean.TRUE);
         features_.put(AUGMENTATIONS, Boolean.FALSE);
         features_.put(REPORT_ERRORS, Boolean.FALSE);
         features_.put(SIMPLE_ERROR_FORMAT, Boolean.FALSE);
+        features_.put(BALANCE_TAGS, Boolean.TRUE);
 
         final String[] baseProperties = {
             NAMES_ELEMS,
@@ -167,10 +171,20 @@ public class HTMLConfiguration implements XMLParserConfiguration {
             }
             return;
         }
-        if (FILTERS.equals(propertyId) && value instanceof XMLDocumentFilter[] filters) {
-            for (final XMLDocumentFilter filter : filters) {
-                if (filter instanceof HTMLComponent component) {
-                    addComponent(component);
+        if (FILTERS.equals(propertyId)) {
+            if (!filterComponents_.isEmpty()) {
+                htmlComponents_.removeAll(filterComponents_);
+                filterComponents_.clear();
+            }
+            if (value instanceof XMLDocumentFilter[] filters) {
+                for (final XMLDocumentFilter filter : filters) {
+                    if (filter instanceof HTMLComponent component
+                            && component != documentScanner_
+                            && component != tagBalancer_
+                            && component != namespaceBinder_) {
+                        filterComponents_.add(component);
+                        addComponent(component);
+                    }
                 }
             }
             return;
@@ -234,6 +248,7 @@ public class HTMLConfiguration implements XMLParserConfiguration {
         }
         finally {
             documentScanner_.cleanup(true);
+            tagBalancer_.cleanup();
         }
     }
 
@@ -251,14 +266,19 @@ public class HTMLConfiguration implements XMLParserConfiguration {
 
     @Override
     public void cleanup() {
-        documentScanner_.cleanup(false);
+        documentScanner_.cleanup(true);
+        tagBalancer_.cleanup();
     }
 
     protected void addComponent(final HTMLComponent component) {
         if (!htmlComponents_.contains(component)) {
             htmlComponents_.add(component);
         }
-        final String[] compFeatures = component.getRecognizedFeatures();
+        final String[] compFeatures = component instanceof HTMLScanner
+                ? HTMLScanner.recognizedFeaturesInternal()
+                : component instanceof HTMLTagBalancer
+                        ? HTMLTagBalancer.recognizedFeaturesInternal()
+                        : component.getRecognizedFeatures();
         addRecognizedFeatures(compFeatures);
         if (compFeatures != null) {
             for (final String fid : compFeatures) {
@@ -270,7 +290,11 @@ public class HTMLConfiguration implements XMLParserConfiguration {
                 }
             }
         }
-        final String[] compProps = component.getRecognizedProperties();
+        final String[] compProps = component instanceof HTMLScanner
+                ? HTMLScanner.recognizedPropertiesInternal()
+                : component instanceof HTMLTagBalancer
+                        ? HTMLTagBalancer.recognizedPropertiesInternal()
+                        : component.getRecognizedProperties();
         addRecognizedProperties(compProps);
         if (compProps != null) {
             for (final String pid : compProps) {

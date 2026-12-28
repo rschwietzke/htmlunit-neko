@@ -46,8 +46,42 @@ public class AttrNSImpl extends AttrImpl {
     }
 
     private void setName(final String namespaceURI, final String qname) {
+        final CoreDocumentImpl doc = ownerDocument();
         namespaceURI_ = namespaceURI != null && namespaceURI.isEmpty() ? null : namespaceURI;
-        if (qname != null) {
+        if (doc != null && doc.errorChecking) {
+            if (qname == null) {
+                throw new DOMException(DOMException.NAMESPACE_ERR,
+                        org.htmlunit.cyberneko.xerces.util.DOMMessageFormatter.formatMessage("NAMESPACE_ERR", null));
+            }
+            final int colon1 = qname.indexOf(':');
+            final int colon2 = qname.lastIndexOf(':');
+            doc.checkNamespaceWF(qname, colon1, colon2);
+            final String prefix = colon1 < 0 ? null : qname.substring(0, colon1);
+            localName_ = colon1 < 0 ? qname : qname.substring(colon2 + 1);
+            doc.checkQName(prefix, localName_);
+            if (prefix != null) {
+                doc.checkDOMNSErr(prefix, namespaceURI_);
+                if ("xml".equals(prefix) && !XML_URI.equals(namespaceURI_)) {
+                    throw new DOMException(DOMException.NAMESPACE_ERR,
+                            org.htmlunit.cyberneko.xerces.util.DOMMessageFormatter
+                                    .formatMessage("NAMESPACE_ERR", null));
+                }
+                if ("xmlns".equals(prefix) && !XMLNS_URI.equals(namespaceURI_)) {
+                    throw new DOMException(DOMException.NAMESPACE_ERR,
+                            org.htmlunit.cyberneko.xerces.util.DOMMessageFormatter
+                                    .formatMessage("NAMESPACE_ERR", null));
+                }
+            }
+            else if ("xmlns".equals(qname) && !XMLNS_URI.equals(namespaceURI_)) {
+                throw new DOMException(DOMException.NAMESPACE_ERR,
+                        org.htmlunit.cyberneko.xerces.util.DOMMessageFormatter.formatMessage("NAMESPACE_ERR", null));
+            }
+            if (XMLNS_URI.equals(namespaceURI_) && !"xmlns".equals(prefix) && !"xmlns".equals(qname)) {
+                throw new DOMException(DOMException.NAMESPACE_ERR,
+                        org.htmlunit.cyberneko.xerces.util.DOMMessageFormatter.formatMessage("NAMESPACE_ERR", null));
+            }
+        }
+        else if (qname != null) {
             final int colon = qname.indexOf(':');
             localName_ = colon < 0 ? qname : qname.substring(colon + 1);
         }
@@ -69,11 +103,44 @@ public class AttrNSImpl extends AttrImpl {
 
     @Override
     public void setPrefix(final String prefix) throws DOMException {
+        final CoreDocumentImpl doc = ownerDocument();
+        if (doc != null && doc.errorChecking) {
+            if (prefix != null && !prefix.isEmpty()) {
+                if (namespaceURI_ == null || prefix.indexOf(':') >= 0) {
+                    throw new DOMException(DOMException.NAMESPACE_ERR,
+                            org.htmlunit.cyberneko.xerces.util.DOMMessageFormatter
+                                    .formatMessage("NAMESPACE_ERR", null));
+                }
+                if (!CoreDocumentImpl.isXMLName(prefix, doc.isXML11Version())) {
+                    throw new DOMException(DOMException.INVALID_CHARACTER_ERR,
+                            org.htmlunit.cyberneko.xerces.util.DOMMessageFormatter
+                                    .formatMessage("INVALID_CHARACTER_ERR", null));
+                }
+                if (("xml".equals(prefix) && !XML_URI.equals(namespaceURI_))
+                        || ("xmlns".equals(prefix) && !XMLNS_URI.equals(namespaceURI_))
+                        || "xmlns".equals(name)) {
+                    throw new DOMException(DOMException.NAMESPACE_ERR,
+                            org.htmlunit.cyberneko.xerces.util.DOMMessageFormatter
+                                    .formatMessage("NAMESPACE_ERR", null));
+                }
+            }
+            else if ("xmlns".equals(name)) {
+                throw new DOMException(DOMException.NAMESPACE_ERR,
+                        org.htmlunit.cyberneko.xerces.util.DOMMessageFormatter.formatMessage("NAMESPACE_ERR", null));
+            }
+        }
+        final ElementImpl owner = getOwnerElement() instanceof ElementImpl el ? el : null;
+        if (owner != null && owner.attributes_ != null) {
+            owner.attributes_.removeItem(this);
+        }
         if (prefix == null || prefix.isEmpty()) {
             name = localName_;
         }
         else {
             name = prefix + ':' + localName_;
+        }
+        if (owner != null && owner.attributes_ != null) {
+            owner.attributes_.setNamedItemNS(this);
         }
         changed();
     }

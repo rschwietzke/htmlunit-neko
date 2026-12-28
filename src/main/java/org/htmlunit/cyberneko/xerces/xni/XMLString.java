@@ -34,10 +34,12 @@ public class XMLString implements CharSequence {
     /** Default initial backing array capacity. */
     public static final int INITIAL_CAPACITY = 20;
 
-    /** Shared empty instance (length 0). */
-    public static final XMLString EMPTY = new XMLString(0);
+    /** Shared immutable empty instance (length 0). */
+    public static final XMLString EMPTY = new EmptyXMLString();
 
     private static final char[] EMPTY_CHARS = new char[0];
+    private static final int MAX_RETAINED_CAPACITY = 65_536;
+    private static final int SHRUNK_CAPACITY = 1024;
 
     private char[] chars_;
     private int length_;
@@ -265,6 +267,9 @@ public class XMLString implements CharSequence {
      */
     public XMLString clear() {
         length_ = 0;
+        if (chars_.length > MAX_RETAINED_CAPACITY) {
+            chars_ = new char[SHRUNK_CAPACITY];
+        }
         return this;
     }
 
@@ -833,5 +838,99 @@ public class XMLString implements CharSequence {
 
     private static char toLowerAscii(final char c) {
         return (c >= 'A' && c <= 'Z') ? (char) (c + 32) : c;
+    }
+
+    private static final class EmptyXMLString extends XMLString {
+
+        private static final String IMMUTABLE_MSG = "XMLString.EMPTY is immutable";
+
+        EmptyXMLString() {
+            super(0);
+        }
+
+        @Override
+        public XMLString append(final char c) {
+            throw new UnsupportedOperationException(IMMUTABLE_MSG);
+        }
+
+        @Override
+        public XMLString append(final char c1, final char c2) {
+            throw new UnsupportedOperationException(IMMUTABLE_MSG);
+        }
+
+        @Override
+        public XMLString append(final String s) {
+            throw new UnsupportedOperationException(IMMUTABLE_MSG);
+        }
+
+        @Override
+        public XMLString append(final XMLString other) {
+            throw new UnsupportedOperationException(IMMUTABLE_MSG);
+        }
+
+        @Override
+        public XMLString append(final char[] src, final int offset, final int length) {
+            throw new UnsupportedOperationException(IMMUTABLE_MSG);
+        }
+
+        @Override
+        public XMLString prepend(final char c) {
+            throw new UnsupportedOperationException(IMMUTABLE_MSG);
+        }
+
+        @Override
+        public XMLString clear() {
+            throw new UnsupportedOperationException(IMMUTABLE_MSG);
+        }
+
+        @Override
+        public XMLString clearAndAppend(final char c) {
+            throw new UnsupportedOperationException(IMMUTABLE_MSG);
+        }
+
+        @Override
+        public XMLString trimToContent(final String startMarker, final String endMarker) {
+            throw new UnsupportedOperationException(IMMUTABLE_MSG);
+        }
+
+        @Override
+        public XMLString trim() {
+            throw new UnsupportedOperationException(IMMUTABLE_MSG);
+        }
+
+        @Override
+        public XMLString trimLeading() {
+            throw new UnsupportedOperationException(IMMUTABLE_MSG);
+        }
+
+        @Override
+        public XMLString trimTrailing() {
+            throw new UnsupportedOperationException(IMMUTABLE_MSG);
+        }
+
+        @Override
+        public XMLString shortenBy(final int count) {
+            throw new UnsupportedOperationException(IMMUTABLE_MSG);
+        }
+
+        @Override
+        public boolean appendCodePoint(final int codePoint) {
+            throw new UnsupportedOperationException(IMMUTABLE_MSG);
+        }
+
+        @Override
+        public void appendReplacementChar() {
+            throw new UnsupportedOperationException(IMMUTABLE_MSG);
+        }
+
+        @Override
+        public XMLString toUpperCase(final Locale locale) {
+            throw new UnsupportedOperationException(IMMUTABLE_MSG);
+        }
+
+        @Override
+        public XMLString toLowerCase(final Locale locale) {
+            throw new UnsupportedOperationException(IMMUTABLE_MSG);
+        }
     }
 }

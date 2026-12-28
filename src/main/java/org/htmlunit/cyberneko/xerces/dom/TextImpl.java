@@ -104,7 +104,10 @@ public class TextImpl extends CharacterDataImpl implements Text {
             throw new DOMException(DOMException.INDEX_SIZE_ERR,
                     DOMMessageFormatter.formatMessage("INDEX_SIZE_ERR", null));
         }
-        final TextImpl tail = (TextImpl) ownerDocument().createTextNode(data_.substring(offset));
+        final String tailData = data_.substring(offset);
+        final TextImpl tail = getNodeType() == CDATA_SECTION_NODE
+                ? (TextImpl) ownerDocument().createCDATASection(tailData)
+                : (TextImpl) ownerDocument().createTextNode(tailData);
         setData(data_.substring(0, offset));
         final Node parent = getParentNode();
         if (parent != null) {

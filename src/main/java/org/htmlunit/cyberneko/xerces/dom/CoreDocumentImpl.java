@@ -18,6 +18,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.WeakHashMap;
 
 import org.htmlunit.cyberneko.xerces.util.DOMMessageFormatter;
 import org.htmlunit.cyberneko.xerces.util.XML11Char;
@@ -60,6 +61,7 @@ public class CoreDocumentImpl extends ParentNode implements Document {
     private String xmlVersion_ = "1.0";
     private boolean standalone_;
     private String documentURI_;
+    private int documentNumber_;
     private int nodeCounter_;
     private Map<Node, Integer> nodeTable_;
     private Map<String, Element> identifiers_;
@@ -393,14 +395,35 @@ public class CoreDocumentImpl extends ParentNode implements Document {
     }
 
     private Attr renameAttribute(final AttrImpl attr, final String ns, final String qualifiedName) {
+        final ElementImpl owner = (ElementImpl) attr.getOwnerElement();
+        final boolean wasId = attr.isIdAttribute();
         final boolean isNS = attr instanceof AttrNSImpl;
         final boolean wantNS = ns != null;
         if (isNS == wantNS) {
+            if (owner != null && owner.attributes_ != null) {
+                owner.attributes_.removeItem(attr);
+            }
             if (isNS) {
                 ((AttrNSImpl) attr).rename(ns, qualifiedName);
             }
             else {
+                if (errorChecking && !isXMLName(qualifiedName, xml11Version_)) {
+                    if (owner != null && owner.attributes_ != null) {
+                        owner.attributes_.setNamedItem(attr);
+                    }
+                    throw new DOMException(DOMException.INVALID_CHARACTER_ERR,
+                            DOMMessageFormatter.formatMessage("INVALID_CHARACTER_ERR", null));
+                }
                 attr.rename(qualifiedName);
+            }
+            attr.isIdAttribute(wasId);
+            if (owner != null && owner.attributes_ != null) {
+                if (wantNS) {
+                    owner.attributes_.setNamedItemNS(attr);
+                }
+                else {
+                    owner.attributes_.setNamedItem(attr);
+                }
             }
             return attr;
         }
@@ -408,7 +431,7 @@ public class CoreDocumentImpl extends ParentNode implements Document {
                 ? createAttributeNS(ns, qualifiedName)
                 : createAttribute(qualifiedName));
         replacement.setValue(attr.getValue());
-        final ElementImpl owner = (ElementImpl) attr.getOwnerElement();
+        replacement.isIdAttribute(wasId);
         if (owner != null) {
             owner.removeAttributeNode(attr);
             if (wantNS) {
@@ -424,7 +447,7 @@ public class CoreDocumentImpl extends ParentNode implements Document {
 
     @Override
     public void normalizeDocument() {
-        // minimal stub
+        normalize();
     }
 
     @Override
@@ -460,6 +483,14 @@ public class CoreDocumentImpl extends ParentNode implements Document {
         return new EntityImpl(this, name);
     }
 
+    int documentNumber() {
+        if (documentNumber_ == 0) {
+            documentNumber_ = ((DOMImplementationImpl) DOMImplementationImpl.getDOMImplementation())
+                    .assignDocumentNumber();
+        }
+        return documentNumber_;
+    }
+
     @Override
     protected int getNodeNumber() {
         return getNodeNumber(this);
@@ -467,13 +498,16 @@ public class CoreDocumentImpl extends ParentNode implements Document {
 
     protected int getNodeNumber(final Node node) {
         if (nodeTable_ == null) {
-            nodeTable_ = new HashMap<>(16);
+            nodeTable_ = new WeakHashMap<>(16);
         }
         return nodeTable_.computeIfAbsent(node, ignored -> ++nodeCounter_);
     }
 
     @Override
     public Node importNode(final Node source, final boolean deep) throws DOMException {
+        if (source == null) {
+            return null;
+        }
         final short type = source.getNodeType();
         return switch (type) {
             case ELEMENT_NODE -> {
@@ -485,12 +519,14 @@ public class CoreDocumentImpl extends ParentNode implements Document {
                     final NamedNodeMap attrs = src.getAttributes();
                     for (int i = 0; i < attrs.getLength(); i++) {
                         final Attr attr = (Attr) attrs.item(i);
-                        final Attr imported = (Attr) importNode(attr, true);
-                        if (attr.getLocalName() != null) {
-                            dst.setAttributeNodeNS(imported);
-                        }
-                        else {
-                            dst.setAttributeNode(imported);
+                        if (attr.getSpecified()) {
+                            final Attr imported = (Attr) importNode(attr, true);
+                            if (attr.getLocalName() != null) {
+                                dst.setAttributeNodeNS(imported);
+                            }
+                            else {
+                                dst.setAttributeNode(imported);
+                            }
                         }
                     }
                 }
@@ -506,7 +542,14 @@ public class CoreDocumentImpl extends ParentNode implements Document {
                 final Attr dst = src.getLocalName() != null
                         ? createAttributeNS(src.getNamespaceURI(), src.getName())
                         : createAttribute(src.getName());
-                dst.setValue(src.getValue());
+                if (src.hasChildNodes() && deep) {
+                    for (Node child = src.getFirstChild(); child != null; child = child.getNextSibling()) {
+                        dst.appendChild(importNode(child, true));
+                    }
+                }
+                else {
+                    dst.setValue(src.getValue());
+                }
                 yield dst;
             }
             case TEXT_NODE -> createTextNode(source.getNodeValue());
@@ -514,6 +557,7 @@ public class CoreDocumentImpl extends ParentNode implements Document {
             case COMMENT_NODE -> createComment(source.getNodeValue());
             case PROCESSING_INSTRUCTION_NODE ->
                 createProcessingInstruction(((ProcessingInstruction) source).getTarget(), source.getNodeValue());
+            case ENTITY_REFERENCE_NODE -> createEntityReference(source.getNodeName());
             case DOCUMENT_FRAGMENT_NODE -> {
                 final DocumentFragment dst = createDocumentFragment();
                 if (deep) {
@@ -523,10 +567,6 @@ public class CoreDocumentImpl extends ParentNode implements Document {
                 }
                 yield dst;
             }
-            case DOCUMENT_TYPE_NODE -> {
-                final DocumentType dt = (DocumentType) source;
-                yield createDocumentType(dt.getName(), dt.getPublicId(), dt.getSystemId());
-            }
             default -> throw new DOMException(DOMException.NOT_SUPPORTED_ERR,
                     DOMMessageFormatter.formatMessage("NOT_SUPPORTED_ERR", null));
         };
@@ -534,20 +574,121 @@ public class CoreDocumentImpl extends ParentNode implements Document {
 
     @Override
     public Node adoptNode(final Node source) {
+        if (source == null) {
+            return null;
+        }
         if (!(source instanceof NodeImpl node)) {
             return null;
         }
-        final Node parent = node.getParentNode();
-        if (parent != null) {
-            parent.removeChild(node);
+        switch (node.getNodeType()) {
+            case DOCUMENT_NODE, DOCUMENT_TYPE_NODE, ENTITY_NODE, NOTATION_NODE ->
+                throw new DOMException(DOMException.NOT_SUPPORTED_ERR,
+                        DOMMessageFormatter.formatMessage("NOT_SUPPORTED_ERR", null));
+            case ATTRIBUTE_NODE -> {
+                final AttrImpl attr = (AttrImpl) node;
+                final Element owner = attr.getOwnerElement();
+                if (owner != null) {
+                    owner.removeAttributeNode(attr);
+                }
+                attr.isSpecified(true);
+                attr.setOwnerDocument(this);
+                return attr;
+            }
+            default -> {
+                final Node parent = node.getParentNode();
+                if (parent != null) {
+                    parent.removeChild(node);
+                }
+                else {
+                    final CoreDocumentImpl oldDoc = node.ownerDocument();
+                    if (oldDoc != null && oldDoc != this) {
+                        oldDoc.purgeSubtreeIdentifiers(node);
+                    }
+                }
+                node.setOwnerDocument(this);
+                return node;
+            }
         }
-        node.setOwnerDocument(this);
-        return node;
     }
 
     @Override
     public Element getElementById(final String elementId) {
-        return identifiers_ != null ? identifiers_.get(elementId) : null;
+        if (identifiers_ == null || elementId == null) {
+            return null;
+        }
+        final Element elem = identifiers_.get(elementId);
+        if (elem == null) {
+            return null;
+        }
+        if (isConnectedToDocument(elem)) {
+            return elem;
+        }
+        identifiers_.remove(elementId, elem);
+        return null;
+    }
+
+    private boolean isConnectedToDocument(final Node node) {
+        for (Node cur = node; cur != null; cur = cur.getParentNode()) {
+            if (cur == this) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    boolean hasIdentifiers() {
+        return identifiers_ != null;
+    }
+
+    void registerSubtreeIdentifiers(final Node subtree) {
+        if (identifiers_ == null || subtree == null || !isConnectedToDocument(subtree)) {
+            return;
+        }
+        registerNodeIdentifiers(subtree);
+    }
+
+    private void registerNodeIdentifiers(final Node node) {
+        if (node instanceof ElementImpl el && el.attributes_ != null) {
+            final int len = el.attributes_.getLength();
+            for (int i = 0; i < len; i++) {
+                final AttrImpl attr = (AttrImpl) el.attributes_.item(i);
+                if (attr.isIdAttribute()) {
+                    final String val = attr.getValue();
+                    if (val != null && !val.isEmpty()) {
+                        identifiers_.putIfAbsent(val, el);
+                    }
+                }
+            }
+        }
+        if (node instanceof ParentNode parent && parent.firstChild != null) {
+            for (ChildNode child = parent.firstChild; child != null; child = child.nextSibling_) {
+                registerNodeIdentifiers(child);
+            }
+        }
+    }
+
+    void purgeSubtreeIdentifiers(final Node subtree) {
+        if (identifiers_ == null || identifiers_.isEmpty() || subtree == null) {
+            return;
+        }
+        purgeNodeIdentifiers(subtree);
+    }
+
+    private void purgeNodeIdentifiers(final Node node) {
+        if (node instanceof ElementImpl el && el.attributes_ != null) {
+            final int len = el.attributes_.getLength();
+            for (int i = 0; i < len; i++) {
+                final AttrImpl attr = (AttrImpl) el.attributes_.item(i);
+                if (attr.isIdAttribute()) {
+                    identifiers_.remove(attr.getValue(), el);
+                }
+            }
+        }
+        if (node instanceof ParentNode parent && parent.firstChild != null) {
+            for (ChildNode child = parent.firstChild; child != null; child = child.nextSibling_) {
+                purgeNodeIdentifiers(child);
+            }
+        }
     }
 
     protected final void clearIdentifiers() {
@@ -557,22 +698,42 @@ public class CoreDocumentImpl extends ParentNode implements Document {
     }
 
     public void putIdentifier(final String idName, final Element element) {
+        if (element == null) {
+            removeIdentifier(idName);
+            return;
+        }
         if (idName == null || idName.isEmpty()) {
             return;
         }
         if (identifiers_ == null) {
             identifiers_ = new HashMap<>(16);
         }
+        final Element existing = identifiers_.get(idName);
+        if (existing != null && existing != element && isConnectedToDocument(existing)
+                && !isConnectedToDocument(element)) {
+            return;
+        }
         identifiers_.put(idName, element);
     }
 
     public Element getIdentifier(final String idName) {
-        return identifiers_ != null ? identifiers_.get(idName) : null;
+        return getElementById(idName);
     }
 
     public void removeIdentifier(final String idName) {
         if (identifiers_ != null && idName != null) {
             identifiers_.remove(idName);
+        }
+    }
+
+    void removeIdentifier(final String idName, final Node expectedOwner) {
+        if (identifiers_ != null && idName != null) {
+            if (expectedOwner == null) {
+                identifiers_.remove(idName);
+            }
+            else {
+                identifiers_.remove(idName, expectedOwner);
+            }
         }
     }
 
@@ -606,6 +767,7 @@ public class CoreDocumentImpl extends ParentNode implements Document {
         final CoreDocumentImpl copy = (CoreDocumentImpl) super.clone();
         copy.docType_ = null;
         copy.docElement_ = null;
+        copy.documentNumber_ = 0;
         copy.identifiers_ = null;
         copy.nodeTable_ = null;
         copy.freeCache_ = null;

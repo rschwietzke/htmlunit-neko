@@ -64,13 +64,9 @@ public final class HTMLNamedEntitiesParser {
             }
         }
         root_.optimize();
+        root_.freeze();
     }
 
-    /**
-     * Returns the shared singleton parser instance.
-     *
-     * @return singleton named-entity parser
-     */
     private static boolean isBetterReverseRef(final String candidate, final String current) {
         final boolean candAllCaps = isAllCapsEntity(candidate);
         final boolean currAllCaps = isAllCapsEntity(current);
@@ -98,6 +94,11 @@ public final class HTMLNamedEntitiesParser {
         return hasLetter;
     }
 
+    /**
+     * Returns the shared singleton parser instance.
+     *
+     * @return singleton named-entity parser
+     */
     public static HTMLNamedEntitiesParser get() {
         return INSTANCE;
     }
@@ -170,6 +171,7 @@ public final class HTMLNamedEntitiesParser {
         }
 
         protected void optimize() {
+            checkNotFrozen();
             final State[] table = new State[LAST_CHAR - FIRST_CHAR + 1];
             if (characters_ != null) {
                 for (int i = 0; i < characters_.length; i++) {
@@ -189,6 +191,7 @@ public final class HTMLNamedEntitiesParser {
     public static class State {
         int[] characters_;
         State[] nextState_;
+        private boolean frozen_;
         public final String entityOrFragment_;
         public String resolvedValue_;
         public final int length_;
@@ -211,13 +214,32 @@ public final class HTMLNamedEntitiesParser {
             endNode_ = endsWithSemicolon_;
         }
 
+        void freeze() {
+            frozen_ = true;
+            if (nextState_ != null) {
+                for (final State child : nextState_) {
+                    if (child != null && !child.frozen_) {
+                        child.freeze();
+                    }
+                }
+            }
+        }
+
+        void checkNotFrozen() {
+            if (frozen_) {
+                throw new UnsupportedOperationException("Shared HTMLNamedEntitiesParser trie is immutable");
+            }
+        }
+
         protected void updateNonSemicolonEntity(final String entityOrFragment, final String resolvedValue) {
+            checkNotFrozen();
             resolvedValue_ = resolvedValue;
             isMatch_ = true;
             endNode_ = false;
         }
 
         protected void add(final String entity, final String resolvedValue) {
+            checkNotFrozen();
             State current = this;
             final int len = entity.length();
             for (int i = 0; i < len; i++) {
@@ -231,6 +253,7 @@ public final class HTMLNamedEntitiesParser {
                 }
                 else if (last) {
                     if (ch == ';') {
+                        child.checkNotFrozen();
                         child.resolvedValue_ = resolvedValue;
                         child.isMatch_ = true;
                         child.endNode_ = true;

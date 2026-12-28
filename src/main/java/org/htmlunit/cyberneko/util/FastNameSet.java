@@ -25,6 +25,9 @@ public class FastNameSet {
 
     private static final int LINEAR_CAPACITY = 16;
     private static final int INITIAL_TABLE_CAPACITY = 64;
+    private static final int HASH_SEED =
+            System.identityHashCode(FastNameSet.class) ^ (int) (System.nanoTime() >>> 17);
+    private static final int HASH_MULT = ((int) System.nanoTime() ^ 0x9E3779B9) | 1;
 
     private final String[] linearNames_ = new String[LINEAR_CAPACITY];
     private final int[] linearFingerprints_ = new int[LINEAR_CAPACITY];
@@ -207,10 +210,11 @@ public class FastNameSet {
     }
 
     private static int asciiLowerHash(final String name) {
-        int h = 0;
+        int h = HASH_SEED;
+        final int mult = HASH_MULT;
         final int len = name.length();
         for (int i = 0; i < len; i++) {
-            h = 31 * h + toLowerAscii(name.charAt(i));
+            h = mult * h + toLowerAscii(name.charAt(i));
         }
         return h;
     }

@@ -143,9 +143,10 @@ public class AttrImpl extends NodeImpl implements Attr, TypeInfo {
     @Override
     public void setValue(final String newValue) {
         final CoreDocumentImpl doc = ownerDocument();
+        final Element owner = getOwnerElement();
         final String oldValue = isIdAttribute() ? getValue() : null;
-        if (isIdAttribute() && oldValue != null && !oldValue.isEmpty() && doc != null) {
-            doc.removeIdentifier(oldValue);
+        if (isIdAttribute() && oldValue != null && !oldValue.isEmpty() && doc != null && owner != null) {
+            doc.removeIdentifier(oldValue, owner);
         }
         // Keep the common single-string representation to avoid allocating a TextImpl node.
         if (!hasStringValue() && value_ != null) {
@@ -157,11 +158,8 @@ public class AttrImpl extends NodeImpl implements Attr, TypeInfo {
         value_ = newValue;
         hasStringValue(true);
         isSpecified(true);
-        if (isIdAttribute() && newValue != null && !newValue.isEmpty() && doc != null) {
-            final Element owner = getOwnerElement();
-            if (owner != null) {
-                doc.putIdentifier(newValue, owner);
-            }
+        if (isIdAttribute() && newValue != null && !newValue.isEmpty() && doc != null && owner != null) {
+            doc.putIdentifier(newValue, owner);
         }
         changed();
     }
@@ -248,10 +246,33 @@ public class AttrImpl extends NodeImpl implements Attr, TypeInfo {
     }
 
     Node internalInsertBefore(final Node newChild, final Node refChild, final boolean replace) throws DOMException {
+        final CoreDocumentImpl doc = ownerDocument();
+        final boolean errorChecking = doc != null && doc.errorChecking;
+        if (errorChecking) {
+            if (newChild.getOwnerDocument() != doc) {
+                throw new DOMException(DOMException.WRONG_DOCUMENT_ERR,
+                        DOMMessageFormatter.formatMessage("WRONG_DOCUMENT_ERR", null));
+            }
+            if (newChild == this) {
+                throw new DOMException(DOMException.HIERARCHY_REQUEST_ERR,
+                        DOMMessageFormatter.formatMessage("HIERARCHY_REQUEST_ERR", null));
+            }
+            if (refChild != null && refChild.getParentNode() != this) {
+                throw new DOMException(DOMException.NOT_FOUND_ERR,
+                        DOMMessageFormatter.formatMessage("NOT_FOUND_ERR", null));
+            }
+        }
         makeChildNode();
+        Node effectiveRef = refChild;
+        if (effectiveRef == newChild) {
+            effectiveRef = newChild.getNextSibling();
+            if (effectiveRef == null && newChild.getParentNode() == this && lastChild() == newChild) {
+                return newChild;
+            }
+        }
         if (newChild.getNodeType() == DOCUMENT_FRAGMENT_NODE) {
             while (newChild.hasChildNodes()) {
-                insertBefore(newChild.getFirstChild(), refChild);
+                insertBefore(newChild.getFirstChild(), effectiveRef);
             }
             return newChild;
         }
@@ -260,9 +281,17 @@ public class AttrImpl extends NodeImpl implements Attr, TypeInfo {
             throw new DOMException(DOMException.HIERARCHY_REQUEST_ERR,
                     DOMMessageFormatter.formatMessage("HIERARCHY_REQUEST_ERR", null));
         }
+        final String oldValue = isIdAttribute() ? getValue() : null;
+        if (isIdAttribute() && oldValue != null && !oldValue.isEmpty() && doc != null) {
+            doc.removeIdentifier(oldValue, getOwnerElement());
+        }
         final ChildNode child = (ChildNode) newChild;
+        final Node oldParent = child.parentNode();
+        if (oldParent != null) {
+            oldParent.removeChild(child);
+        }
         final ChildNode first = (ChildNode) value_;
-        final ChildNode ref = (ChildNode) refChild;
+        final ChildNode ref = (ChildNode) effectiveRef;
         if (ref == null) {
             if (first == null) {
                 value_ = child;
@@ -297,6 +326,12 @@ public class AttrImpl extends NodeImpl implements Attr, TypeInfo {
         }
         child.ownerNode_ = this;
         child.isOwned(true);
+        if (isIdAttribute() && doc != null) {
+            final Element owner = getOwnerElement();
+            if (owner != null) {
+                doc.putIdentifier(getValue(), owner);
+            }
+        }
         changed();
         return newChild;
     }
@@ -310,6 +345,11 @@ public class AttrImpl extends NodeImpl implements Attr, TypeInfo {
         if (oldChild == null || oldChild.getParentNode() != this) {
             throw new DOMException(DOMException.NOT_FOUND_ERR,
                     DOMMessageFormatter.formatMessage("NOT_FOUND_ERR", null));
+        }
+        final CoreDocumentImpl doc = ownerDocument();
+        final String oldValue = isIdAttribute() ? getValue() : null;
+        if (isIdAttribute() && oldValue != null && !oldValue.isEmpty() && doc != null) {
+            doc.removeIdentifier(oldValue, getOwnerElement());
         }
         final ChildNode child = (ChildNode) oldChild;
         final ChildNode first = (ChildNode) value_;
@@ -333,10 +373,16 @@ public class AttrImpl extends NodeImpl implements Attr, TypeInfo {
                 next.previousSibling_ = prev;
             }
         }
-        child.ownerNode_ = ownerDocument();
+        child.ownerNode_ = doc;
         child.isOwned(false);
         child.nextSibling_ = null;
         child.previousSibling_ = null;
+        if (isIdAttribute() && doc != null) {
+            final Element owner = getOwnerElement();
+            if (owner != null) {
+                doc.putIdentifier(getValue(), owner);
+            }
+        }
         changed();
         return oldChild;
     }
@@ -381,6 +427,30 @@ public class AttrImpl extends NodeImpl implements Attr, TypeInfo {
     @Override
     public boolean isDerivedFrom(final String typeNamespaceArg, final String typeNameArg, final int derivationMethod) {
         return false;
+    }
+
+    @Override
+    void normalizeNode() {
+        if (hasStringValue()) {
+            isNormalized(true);
+            return;
+        }
+        for (ChildNode kid = (ChildNode) value_; kid != null;) {
+            final ChildNode next = kid.nextSibling_;
+            if (kid.getNodeType() == TEXT_NODE) {
+                if (next != null && next.getNodeType() == TEXT_NODE) {
+                    ((TextImpl) kid).appendData(next.getNodeValue());
+                    removeChild(next);
+                    continue;
+                }
+                final String val = kid.getNodeValue();
+                if (val == null || val.isEmpty()) {
+                    removeChild(kid);
+                }
+            }
+            kid = next;
+        }
+        isNormalized(true);
     }
 
     void checkNormalizationAfterInsert(final ChildNode insertedChild) {

@@ -14,6 +14,9 @@
  */
 package org.htmlunit.cyberneko.sax.helpers;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.parsers.SAXParser;
 import javax.xml.parsers.SAXParserFactory;
@@ -21,30 +24,62 @@ import javax.xml.parsers.SAXParserFactory;
 import org.xml.sax.SAXException;
 import org.xml.sax.SAXNotRecognizedException;
 import org.xml.sax.SAXNotSupportedException;
+import org.xml.sax.XMLReader;
 
 /**
  * JAXP {@link SAXParserFactory} producing {@link NekoSAXParserAdapter} instances.
  */
 public class NekoSAXParserFactory extends SAXParserFactory {
 
+    private static final String NAMESPACES_FEATURE = "http://xml.org/sax/features/namespaces";
+
+    private final Map<String, Boolean> features_ = new LinkedHashMap<>();
+
     public NekoSAXParserFactory() {
-        // default constructor
+        super.setNamespaceAware(true);
+    }
+
+    @Override
+    public void setNamespaceAware(final boolean awareness) {
+        super.setNamespaceAware(awareness);
+        features_.put(NAMESPACES_FEATURE, Boolean.valueOf(awareness));
     }
 
     @Override
     public SAXParser newSAXParser() throws ParserConfigurationException, SAXException {
-        return new NekoSAXParserAdapter();
+        final NekoSAXParserAdapter parser = new NekoSAXParserAdapter();
+        if (!features_.isEmpty()) {
+            final XMLReader reader = parser.getXMLReader();
+            for (final Map.Entry<String, Boolean> entry : features_.entrySet()) {
+                reader.setFeature(entry.getKey(), entry.getValue().booleanValue());
+            }
+        }
+        return parser;
     }
 
     @Override
     public void setFeature(final String name, final boolean value)
             throws ParserConfigurationException, SAXNotRecognizedException, SAXNotSupportedException {
+        if (name == null) {
+            throw new NullPointerException("Feature name must not be null");
+        }
         new org.htmlunit.cyberneko.parsers.SAXParser().setFeature(name, value);
+        features_.put(name, Boolean.valueOf(value));
+        if (NAMESPACES_FEATURE.equals(name)) {
+            super.setNamespaceAware(value);
+        }
     }
 
     @Override
     public boolean getFeature(final String name)
             throws ParserConfigurationException, SAXNotRecognizedException, SAXNotSupportedException {
+        if (name == null) {
+            throw new NullPointerException("Feature name must not be null");
+        }
+        final Boolean configured = features_.get(name);
+        if (configured != null) {
+            return configured.booleanValue();
+        }
         return new org.htmlunit.cyberneko.parsers.SAXParser().getFeature(name);
     }
 

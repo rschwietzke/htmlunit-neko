@@ -14,10 +14,13 @@
  */
 package org.htmlunit.cyberneko.html.dom;
 
+import org.w3c.dom.DOMException;
 import org.w3c.dom.Node;
 import org.w3c.dom.html.HTMLCollection;
 import org.w3c.dom.html.HTMLElement;
+import org.w3c.dom.html.HTMLTableElement;
 import org.w3c.dom.html.HTMLTableRowElement;
+import org.w3c.dom.html.HTMLTableSectionElement;
 
 /**
  * HTML DOM element implementation for {@code HTMLTableRowElementImpl}.
@@ -30,7 +33,55 @@ public class HTMLTableRowElementImpl extends HTMLElementImpl implements HTMLTabl
 
     @Override
     public int getRowIndex() {
-        return getRowIndex(getParentNode());
+        Node parent = getParentNode();
+        if (parent instanceof HTMLTableSectionElement) {
+            parent = parent.getParentNode();
+        }
+        if (parent instanceof HTMLTableElement table) {
+            int idx = 0;
+            final HTMLTableSectionElement head = table.getTHead();
+            if (head != null) {
+                for (Node n = head.getFirstChild(); n != null; n = n.getNextSibling()) {
+                    if (n == this) {
+                        return idx;
+                    }
+                    if (n instanceof HTMLTableRowElement) {
+                        idx++;
+                    }
+                }
+            }
+            for (Node sec = table.getFirstChild(); sec != null; sec = sec.getNextSibling()) {
+                if (sec == this) {
+                    return idx;
+                }
+                if (sec instanceof HTMLTableRowElement) {
+                    idx++;
+                }
+                else if (sec instanceof HTMLTableSectionElement section
+                        && section != head && section != table.getTFoot()) {
+                    for (Node n = section.getFirstChild(); n != null; n = n.getNextSibling()) {
+                        if (n == this) {
+                            return idx;
+                        }
+                        if (n instanceof HTMLTableRowElement) {
+                            idx++;
+                        }
+                    }
+                }
+            }
+            final HTMLTableSectionElement foot = table.getTFoot();
+            if (foot != null) {
+                for (Node n = foot.getFirstChild(); n != null; n = n.getNextSibling()) {
+                    if (n == this) {
+                        return idx;
+                    }
+                    if (n instanceof HTMLTableRowElement) {
+                        idx++;
+                    }
+                }
+            }
+        }
+        return -1;
     }
 
     @Override
@@ -45,7 +96,7 @@ public class HTMLTableRowElementImpl extends HTMLElementImpl implements HTMLTabl
                 if (n == this) {
                     return idx;
                 }
-                if (n instanceof HTMLTableRowElementImpl) {
+                if (n instanceof HTMLTableRowElement) {
                     idx++;
                 }
             }
@@ -60,15 +111,25 @@ public class HTMLTableRowElementImpl extends HTMLElementImpl implements HTMLTabl
 
     @Override
     public HTMLElement insertCell(final int index) {
+        final HTMLCollection cells = getCells();
+        final int len = cells.getLength();
+        if (index < -1 || index > len) {
+            throw new DOMException(DOMException.INDEX_SIZE_ERR, "Cell index out of bounds: " + index);
+        }
         final HTMLTableCellElementImpl cell = new HTMLTableCellElementImpl((HTMLDocumentImpl) ownerDocument, "TD");
-        final Node ref = index >= 0 ? getCells().item(index) : null;
+        final Node ref = (index == -1 || index == len) ? null : cells.item(index);
         insertBefore(cell, ref);
         return cell;
     }
 
     @Override
     public void deleteCell(final int index) {
-        final Node cell = getCells().item(index);
+        final HTMLCollection cells = getCells();
+        final int len = cells.getLength();
+        if (index < -1 || index >= len || (index == -1 && len == 0)) {
+            throw new DOMException(DOMException.INDEX_SIZE_ERR, "Cell index out of bounds: " + index);
+        }
+        final Node cell = cells.item(index == -1 ? len - 1 : index);
         if (cell != null) {
             removeChild(cell);
         }

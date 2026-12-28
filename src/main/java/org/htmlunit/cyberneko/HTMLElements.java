@@ -458,33 +458,71 @@ public class HTMLElements implements HTMLElementsProvider {
      */
     public void setElement(final Element element) {
         if (shared_) {
-            elementsByCode_ = elementsByCode_.clone();
+            final Element[] detached = new Element[elementsByCode_.length];
             final FastHashMap<String, Element> copy = new FastHashMap<>(256, 0.5f);
-            for (final Element existing : elementsByCode_) {
-                if (existing != null && existing.lowercaseName != null && !existing.lowercaseName.isEmpty()) {
-                    copy.put(existing.lowercaseName, existing);
+            for (int i = 0; i < elementsByCode_.length; i++) {
+                final Element existing = elementsByCode_[i];
+                if (existing != null) {
+                    final Element cloned = existing.copyDescriptor();
+                    detached[i] = cloned;
+                    if (cloned.lowercaseName != null && !cloned.lowercaseName.isEmpty()) {
+                        copy.put(cloned.lowercaseName, cloned);
+                    }
                 }
             }
+            elementsByCode_ = detached;
             elementsByName_ = copy;
             shared_ = false;
         }
-        if (element.code >= 0 && element.code < elementsByCode_.length) {
-            elementsByCode_[element.code] = element;
+        // Avoid mutating a shared default Element descriptor in place if caller passed one in.
+        Element target = element;
+        if (element.code >= 0 && element.code < DEFAULT_BY_CODE.length
+                && DEFAULT_BY_CODE[element.code] == element) {
+            target = element.copyDescriptor();
         }
-        if (element.lowercaseName != null && !element.lowercaseName.isEmpty()) {
-            elementsByName_.put(element.lowercaseName, element);
+        if (target.code >= 0 && target.code < elementsByCode_.length) {
+            final Element previous = elementsByCode_[target.code];
+            if (previous != null && previous.lowercaseName != null && !previous.lowercaseName.isEmpty()
+                    && !previous.lowercaseName.equals(target.lowercaseName)) {
+                elementsByName_.remove(previous.lowercaseName);
+            }
+            elementsByCode_[target.code] = target;
         }
-        if (element.parentCodes_ != null) {
-            element.parent = new Element[element.parentCodes_.length];
-            element.clearParentBits();
-            for (int i = 0; i < element.parentCodes_.length; i++) {
-                final short code = element.parentCodes_[i];
-                if (code >= 0 && code < elementsByCode_.length && elementsByCode_[code] != null) {
-                    element.parent[i] = elementsByCode_[code];
-                    element.setParentBit(code);
+        if (target.lowercaseName != null && !target.lowercaseName.isEmpty()) {
+            elementsByName_.put(target.lowercaseName, target);
+        }
+        // Rebuild parent Element[] references across the detached catalog so overriding a parent
+        // (such as BODY, TABLE, or TR) updates every child element's parent graph consistently.
+        for (final Element el : elementsByCode_) {
+            if (el != null && el.parentCodes_ != null) {
+                el.parent = new Element[el.parentCodes_.length];
+                el.clearParentBits();
+                for (int i = 0; i < el.parentCodes_.length; i++) {
+                    final short code = el.parentCodes_[i];
+                    if (code >= 0 && code < elementsByCode_.length && elementsByCode_[code] != null) {
+                        el.parent[i] = elementsByCode_[code];
+                        el.setParentBit(code);
+                    }
                 }
             }
         }
+        if (target.code < 0 || target.code >= elementsByCode_.length) {
+            if (target.parentCodes_ != null) {
+                target.parent = new Element[target.parentCodes_.length];
+                target.clearParentBits();
+                for (int i = 0; i < target.parentCodes_.length; i++) {
+                    final short code = target.parentCodes_[i];
+                    if (code >= 0 && code < elementsByCode_.length && elementsByCode_[code] != null) {
+                        target.parent[i] = elementsByCode_[code];
+                        target.setParentBit(code);
+                    }
+                }
+            }
+        }
+    }
+
+    static Element defaultElementByCode(final short code) {
+        return code >= 0 && code < DEFAULT_BY_CODE.length ? DEFAULT_BY_CODE[code] : null;
     }
 
     @Override
@@ -706,6 +744,13 @@ public class HTMLElements implements HTMLElementsProvider {
             return "Element[code=" + code + ", name=" + name + "]";
         }
 
+        Element copyDescriptor() {
+            return new Element(code, name, flags,
+                    parentCodes_ != null ? parentCodes_.clone() : null,
+                    bounds,
+                    closes != null ? closes.clone() : null);
+        }
+
         public boolean isParent(final Element element) {
             if (element == null || parent == null) {
                 return false;
@@ -733,6 +778,9 @@ public class HTMLElements implements HTMLElementsProvider {
      * Per-parse caching wrapper around a shared {@link HTMLElements} instance.
      */
     public static class HTMLElementsWithCache implements HTMLElementsProvider {
+        private static final Element MISS = new Element(UNKNOWN, "", 0, (short) -1, null);
+        private static final int MAX_CACHE_SIZE = 4096;
+
         private final HTMLElements elements_;
         private final FastHashMap<String, Element> cache_ = new FastHashMap<>(64, 0.5f);
 
@@ -752,11 +800,14 @@ public class HTMLElements implements HTMLElementsProvider {
             }
             final Element cached = cache_.get(ename);
             if (cached != null) {
-                return cached;
+                return cached == MISS ? defaultElement : cached;
             }
-            final Element resolved = elements_.getElement(ename, defaultElement);
-            cache_.put(ename, resolved);
-            return resolved;
+            final Element resolved = elements_.getElement(ename, null);
+            if (cache_.size() >= MAX_CACHE_SIZE) {
+                cache_.clear();
+            }
+            cache_.put(ename, resolved != null ? resolved : MISS);
+            return resolved != null ? resolved : defaultElement;
         }
 
         @Override
@@ -766,11 +817,14 @@ public class HTMLElements implements HTMLElementsProvider {
             }
             final Element cached = cache_.get(enameLC);
             if (cached != null) {
-                return cached;
+                return cached == MISS ? defaultElement : cached;
             }
-            final Element resolved = elements_.getElementLC(enameLC, defaultElement);
-            cache_.put(enameLC, resolved);
-            return resolved;
+            final Element resolved = elements_.getElementLC(enameLC, null);
+            if (cache_.size() >= MAX_CACHE_SIZE) {
+                cache_.clear();
+            }
+            cache_.put(enameLC, resolved != null ? resolved : MISS);
+            return resolved != null ? resolved : defaultElement;
         }
     }
 }

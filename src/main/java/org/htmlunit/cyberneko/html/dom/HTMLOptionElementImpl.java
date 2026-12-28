@@ -14,7 +14,10 @@
  */
 package org.htmlunit.cyberneko.html.dom;
 
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
 import org.w3c.dom.html.HTMLOptionElement;
+import org.w3c.dom.html.HTMLSelectElement;
 
 /**
  * HTML DOM element implementation for {@code HTMLOptionElementImpl}.
@@ -42,7 +45,20 @@ public class HTMLOptionElementImpl extends HTMLElementImpl implements HTMLOption
 
     @Override
     public int getIndex() {
-        return 0;
+        Node parent = getParentNode();
+        while (parent != null && !(parent instanceof HTMLSelectElement)) {
+            parent = parent.getParentNode();
+        }
+        if (parent != null) {
+            final NodeList options = ((HTMLSelectElement) parent).getElementsByTagName("OPTION");
+            final int len = options.getLength();
+            for (int i = 0; i < len; i++) {
+                if (options.item(i) == this) {
+                    return i;
+                }
+            }
+        }
+        return -1;
     }
 
     @Override

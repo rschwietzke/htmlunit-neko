@@ -108,7 +108,25 @@ public class HTMLElementImpl extends ElementImpl implements HTMLElement {
 
     @Override
     public Attr getAttributeNode(final String attrName) {
-        return super.getAttributeNode(attrName.toLowerCase(Locale.ROOT));
+        if (attrName == null || attributes_ == null) {
+            return null;
+        }
+        Attr attr = super.getAttributeNode(attrName.toLowerCase(Locale.ROOT));
+        if (attr != null) {
+            return attr;
+        }
+        attr = super.getAttributeNode(attrName);
+        if (attr != null) {
+            return attr;
+        }
+        final int len = attributes_.getLength();
+        for (int i = 0; i < len; i++) {
+            final Node item = attributes_.item(i);
+            if (item.getLocalName() == null && attrName.equalsIgnoreCase(item.getNodeName())) {
+                return (Attr) item;
+            }
+        }
+        return null;
     }
 
     @Override
@@ -116,12 +134,19 @@ public class HTMLElementImpl extends ElementImpl implements HTMLElement {
         if (namespaceURI != null && !namespaceURI.isEmpty()) {
             return super.getAttributeNodeNS(namespaceURI, localName);
         }
-        return super.getAttributeNode(localName.toLowerCase(Locale.ROOT));
+        if (localName == null) {
+            return null;
+        }
+        return getAttributeNode(localName);
     }
 
     @Override
     public String getAttribute(final String attrName) {
-        return super.getAttribute(attrName.toLowerCase(Locale.ROOT));
+        if (attrName == null) {
+            return "";
+        }
+        final Attr attr = getAttributeNode(attrName);
+        return attr != null ? attr.getValue() : "";
     }
 
     @Override
@@ -129,7 +154,10 @@ public class HTMLElementImpl extends ElementImpl implements HTMLElement {
         if (namespaceURI != null && !namespaceURI.isEmpty()) {
             return super.getAttributeNS(namespaceURI, localName);
         }
-        return super.getAttribute(localName.toLowerCase(Locale.ROOT));
+        if (localName == null) {
+            return "";
+        }
+        return getAttribute(localName);
     }
 
     @Override
@@ -183,6 +211,9 @@ public class HTMLElementImpl extends ElementImpl implements HTMLElement {
 
         @Override
         protected Node nextMatchingElementAfter(Node current) {
+            if (tagName_ == null) {
+                return null;
+            }
             while (current != null) {
                 if (current.hasChildNodes()) {
                     current = current.getFirstChild();

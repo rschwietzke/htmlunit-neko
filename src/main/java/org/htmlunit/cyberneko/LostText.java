@@ -28,6 +28,7 @@ import org.htmlunit.cyberneko.xerces.xni.XMLString;
 class LostText {
 
     private final List<Entry> entries_ = new ArrayList<>(4);
+    private int totalChars_;
 
     LostText() {
         // default constructor
@@ -38,6 +39,7 @@ class LostText {
             return;
         }
         entries_.add(new Entry(text.clone(), augs != null ? augs.clone() : null));
+        totalChars_ += text.length();
     }
 
     public void refeed(final XMLDocumentHandler handler) {
@@ -47,14 +49,24 @@ class LostText {
             handler.characters(entry.text_, entry.augs_);
         }
         entries_.clear();
+        totalChars_ = 0;
     }
 
     public boolean isEmpty() {
         return entries_.isEmpty();
     }
 
+    int size() {
+        return entries_.size();
+    }
+
+    int totalChars() {
+        return totalChars_;
+    }
+
     public void clear() {
         entries_.clear();
+        totalChars_ = 0;
     }
 
     static final class Entry {

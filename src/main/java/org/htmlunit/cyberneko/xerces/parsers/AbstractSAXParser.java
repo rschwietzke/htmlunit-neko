@@ -15,6 +15,7 @@
 package org.htmlunit.cyberneko.xerces.parsers;
 
 import java.io.IOException;
+import java.util.Arrays;
 
 import org.htmlunit.cyberneko.xerces.util.ErrorHandlerWrapper;
 import org.htmlunit.cyberneko.xerces.util.SAXMessageFormatter;
@@ -73,6 +74,10 @@ public abstract class AbstractSAXParser extends AbstractXMLDocumentParser implem
     private EntityResolver entityResolver_;
     private final AttributesProxy attrsProxy_ = new AttributesProxy();
     private final LocatorProxy locatorProxy_ = new LocatorProxy();
+    private String[] prefixStack_ = new String[16];
+    private int prefixTop_;
+    private int[] prefixCounts_ = new int[32];
+    private int elementDepth_;
 
     protected AbstractSAXParser(final XMLParserConfiguration config) {
         super(config);
@@ -86,6 +91,7 @@ public abstract class AbstractSAXParser extends AbstractXMLDocumentParser implem
         fNamespaceContext = namespaceContext;
         locatorProxy_.locator_ = locator;
         locatorProxy_.encoding_ = encoding;
+        clearPrefixMappings();
         if (contentHandler_ != null) {
             try {
                 if (locator != null) {
@@ -127,13 +133,14 @@ public abstract class AbstractSAXParser extends AbstractXMLDocumentParser implem
             final Augmentations augs) throws XNIException {
         if (contentHandler_ != null) {
             try {
+                attrsProxy_.attributes_ = attributes;
+                attrsProxy_.namespaces_ = fNamespaces;
                 if (fNamespaces) {
                     startNamespaceMapping();
                 }
-                final String uri = element.getUri() != null ? element.getUri() : "";
+                final String uri = fNamespaces && element.getUri() != null ? element.getUri() : "";
                 final String local = fNamespaces && element.getLocalpart() != null ? element.getLocalpart() : "";
                 final String raw = element.getRawname() != null ? element.getRawname() : "";
-                attrsProxy_.attributes_ = attributes;
                 contentHandler_.startElement(uri, local, raw, attrsProxy_);
             }
             catch (final SAXException e) {
@@ -158,7 +165,7 @@ public abstract class AbstractSAXParser extends AbstractXMLDocumentParser implem
     public void endElement(final QName element, final Augmentations augs) throws XNIException {
         if (contentHandler_ != null) {
             try {
-                final String uri = element.getUri() != null ? element.getUri() : "";
+                final String uri = fNamespaces && element.getUri() != null ? element.getUri() : "";
                 final String local = fNamespaces && element.getLocalpart() != null ? element.getLocalpart() : "";
                 final String raw = element.getRawname() != null ? element.getRawname() : "";
                 contentHandler_.endElement(uri, local, raw);
@@ -225,12 +232,23 @@ public abstract class AbstractSAXParser extends AbstractXMLDocumentParser implem
     public void endDocument(final Augmentations augs) throws XNIException {
         if (contentHandler_ != null) {
             try {
+                while (prefixTop_ > 0) {
+                    final String prefix = prefixStack_[--prefixTop_];
+                    prefixStack_[prefixTop_] = null;
+                    contentHandler_.endPrefixMapping(prefix);
+                }
+                elementDepth_ = 0;
                 contentHandler_.endDocument();
             }
             catch (final SAXException e) {
                 throw new XNIException(e);
             }
         }
+    }
+
+    @Override
+    void postParseCleanup() {
+        clearTransientState();
     }
 
     @Override
@@ -268,6 +286,9 @@ public abstract class AbstractSAXParser extends AbstractXMLDocumentParser implem
                 throw sax;
             }
             throw new SAXException(e.getMessage(), inner);
+        }
+        finally {
+            clearTransientState();
         }
     }
 
@@ -420,24 +441,65 @@ public abstract class AbstractSAXParser extends AbstractXMLDocumentParser implem
     }
 
     protected final void startNamespaceMapping() throws SAXException {
-        if (fNamespaceContext == null) {
-            return;
+        if (elementDepth_ == prefixCounts_.length) {
+            prefixCounts_ = Arrays.copyOf(prefixCounts_, prefixCounts_.length << 1);
         }
-        final int count = fNamespaceContext.getDeclaredPrefixCount();
-        for (int i = 0; i < count; i++) {
-            final String prefix = fNamespaceContext.getDeclaredPrefixAt(i);
-            final String uri = fNamespaceContext.getURI(prefix);
-            contentHandler_.startPrefixMapping(prefix, uri == null ? "" : uri);
+        int declared = 0;
+        final XMLAttributes attributes = attrsProxy_.attributes_;
+        if (attributes != null) {
+            final int attrLen = attributes.getLength();
+            for (int i = 0; i < attrLen; i++) {
+                final String qname = attributes.getQName(i);
+                if (qname == null) {
+                    continue;
+                }
+                final String uri = attributes.getURI(i);
+                final boolean isXmlns = NamespaceContext.XMLNS_URI.equals(uri)
+                        || "xmlns".equalsIgnoreCase(qname)
+                        || (qname.length() > 6 && qname.charAt(5) == ':'
+                                && qname.regionMatches(true, 0, "xmlns", 0, 5));
+                if (isXmlns) {
+                    if (qname.length() == 6) {
+                        continue;
+                    }
+                    final String prefix = qname.length() == 5 ? "" : qname.substring(6);
+                    final String val = attributes.getValue(i);
+                    if ("xmlns".equalsIgnoreCase(prefix)
+                            || ("xml".equalsIgnoreCase(prefix) && !NamespaceContext.XML_URI.equals(val))) {
+                        continue;
+                    }
+                    pushPrefixMapping(prefix);
+                    declared++;
+                    contentHandler_.startPrefixMapping(prefix, val != null ? val : "");
+                }
+            }
         }
+        if (elementDepth_ == 0 && declared == 0 && fNamespaceContext != null) {
+            final String rootDefaultUri = fNamespaceContext.getURI("");
+            if (rootDefaultUri != null) {
+                pushPrefixMapping("");
+                declared++;
+                contentHandler_.startPrefixMapping("", rootDefaultUri);
+            }
+        }
+        prefixCounts_[elementDepth_++] = declared;
+    }
+
+    private void pushPrefixMapping(final String prefix) {
+        if (prefixTop_ == prefixStack_.length) {
+            prefixStack_ = Arrays.copyOf(prefixStack_, prefixStack_.length << 1);
+        }
+        prefixStack_[prefixTop_++] = prefix;
     }
 
     protected final void endNamespaceMapping() throws SAXException {
-        if (fNamespaceContext == null) {
+        if (elementDepth_ <= 0) {
             return;
         }
-        final int count = fNamespaceContext.getDeclaredPrefixCount();
-        for (int i = count - 1; i >= 0; i--) {
-            final String prefix = fNamespaceContext.getDeclaredPrefixAt(i);
+        final int declared = prefixCounts_[--elementDepth_];
+        for (int i = 0; i < declared; i++) {
+            final String prefix = prefixStack_[--prefixTop_];
+            prefixStack_[prefixTop_] = null;
             contentHandler_.endPrefixMapping(prefix);
         }
     }
@@ -445,16 +507,42 @@ public abstract class AbstractSAXParser extends AbstractXMLDocumentParser implem
     @Override
     public void reset() throws XNIException {
         super.reset();
+        try {
+            fNamespaces = parserConfiguration_.getFeature(NAMESPACES);
+        }
+        catch (final XMLConfigurationException ignored) {
+            // keep current fNamespaces flag
+        }
         fVersion = null;
         fStandalone = false;
+        locatorProxy_.encoding_ = null;
+        clearTransientState();
+    }
+
+    private void clearPrefixMappings() {
+        if (prefixTop_ > 0) {
+            Arrays.fill(prefixStack_, 0, prefixTop_, null);
+            prefixTop_ = 0;
+        }
+        elementDepth_ = 0;
+    }
+
+    private void clearTransientState() {
         fNamespaceContext = null;
         attrsProxy_.attributes_ = null;
-        locatorProxy_.locator_ = null;
-        locatorProxy_.encoding_ = null;
+        if (locatorProxy_.locator_ != null) {
+            final String enc = locatorProxy_.locator_.getEncoding();
+            if (enc != null) {
+                locatorProxy_.encoding_ = enc;
+            }
+            locatorProxy_.locator_ = null;
+        }
+        clearPrefixMappings();
     }
 
     private static final class AttributesProxy implements Attributes2 {
         XMLAttributes attributes_;
+        boolean namespaces_ = true;
 
         @Override
         public int getLength() {
@@ -463,89 +551,125 @@ public abstract class AbstractSAXParser extends AbstractXMLDocumentParser implem
 
         @Override
         public String getURI(final int index) {
+            if (!namespaces_ || attributes_ == null) {
+                return "";
+            }
             final String uri = attributes_.getURI(index);
             return uri != null ? uri : "";
         }
 
         @Override
         public String getLocalName(final int index) {
+            if (!namespaces_ || attributes_ == null) {
+                return "";
+            }
             final String local = attributes_.getLocalName(index);
             return local != null ? local : "";
         }
 
         @Override
         public String getQName(final int index) {
+            if (attributes_ == null) {
+                return "";
+            }
             final String q = attributes_.getQName(index);
             return q != null ? q : "";
         }
 
         @Override
         public String getType(final int index) {
-            return attributes_.getType(index);
+            return attributes_ != null ? attributes_.getType(index) : null;
         }
 
         @Override
         public String getValue(final int index) {
-            return attributes_.getValue(index);
+            return attributes_ != null ? attributes_.getValue(index) : null;
         }
 
         @Override
         public int getIndex(final String uri, final String localName) {
+            if (attributes_ == null) {
+                return -1;
+            }
             return attributes_.getIndex(uri != null && uri.isEmpty() ? null : uri, localName);
         }
 
         @Override
         public int getIndex(final String qName) {
-            return attributes_.getIndex(qName);
+            return attributes_ != null ? attributes_.getIndex(qName) : -1;
         }
 
         @Override
         public String getType(final String uri, final String localName) {
+            if (attributes_ == null) {
+                return null;
+            }
             return attributes_.getType(uri != null && uri.isEmpty() ? null : uri, localName);
         }
 
         @Override
         public String getType(final String qName) {
-            return attributes_.getType(qName);
+            return attributes_ != null ? attributes_.getType(qName) : null;
         }
 
         @Override
         public String getValue(final String uri, final String localName) {
+            if (attributes_ == null) {
+                return null;
+            }
             return attributes_.getValue(uri != null && uri.isEmpty() ? null : uri, localName);
         }
 
         @Override
         public String getValue(final String qName) {
-            return attributes_.getValue(qName);
+            return attributes_ != null ? attributes_.getValue(qName) : null;
         }
 
         @Override
         public boolean isDeclared(final int index) {
+            if (attributes_ == null) {
+                throw new ArrayIndexOutOfBoundsException(index);
+            }
             return attributes_.isDeclared(index);
         }
 
         @Override
         public boolean isDeclared(final String qName) {
+            if (attributes_ == null) {
+                throw new IllegalArgumentException(qName);
+            }
             return attributes_.isDeclared(qName);
         }
 
         @Override
         public boolean isDeclared(final String uri, final String localName) {
-            return attributes_.isDeclared(uri, localName);
+            if (attributes_ == null) {
+                throw new IllegalArgumentException(localName);
+            }
+            return attributes_.isDeclared(uri != null && uri.isEmpty() ? null : uri, localName);
         }
 
         @Override
         public boolean isSpecified(final int index) {
+            if (attributes_ == null) {
+                throw new ArrayIndexOutOfBoundsException(index);
+            }
             return attributes_.isSpecified(index);
         }
 
         @Override
         public boolean isSpecified(final String uri, final String localName) {
-            return attributes_.isSpecified(uri, localName);
+            if (attributes_ == null) {
+                throw new IllegalArgumentException(localName);
+            }
+            return attributes_.isSpecified(uri != null && uri.isEmpty() ? null : uri, localName);
         }
 
         @Override
         public boolean isSpecified(final String qName) {
+            if (attributes_ == null) {
+                throw new IllegalArgumentException(qName);
+            }
             return attributes_.isSpecified(qName);
         }
     }

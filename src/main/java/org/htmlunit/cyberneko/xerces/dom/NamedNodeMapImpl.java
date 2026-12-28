@@ -84,8 +84,8 @@ public class NamedNodeMapImpl implements NamedNodeMap {
         if (idx >= 0) {
             return nodes.set(idx, arg);
         }
-        final int insertIdx = -1 - findNamePoint(arg.getNodeName());
-        nodes.add(insertIdx >= 0 ? insertIdx : nodes.size(), arg);
+        final int p = findNamePoint(arg.getNodeName());
+        nodes.add(p >= 0 ? p : -1 - p, arg);
         return null;
     }
 
@@ -176,11 +176,12 @@ public class NamedNodeMapImpl implements NamedNodeMap {
         if (nodes == null || localName == null) {
             return -1;
         }
+        final String normUri = (namespaceURI != null && namespaceURI.isEmpty()) ? null : namespaceURI;
         final int size = nodes.size();
         for (int i = 0; i < size; i++) {
             final Node node = nodes.get(i);
             final String nodeLocal = node.getLocalName();
-            if (localName.equals(nodeLocal) && Objects.equals(namespaceURI, node.getNamespaceURI())) {
+            if (localName.equals(nodeLocal) && Objects.equals(normUri, node.getNamespaceURI())) {
                 return i;
             }
         }

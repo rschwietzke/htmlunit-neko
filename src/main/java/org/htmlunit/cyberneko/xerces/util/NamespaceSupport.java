@@ -40,11 +40,15 @@ public class NamespaceSupport implements NamespaceContext {
 
     @Override
     public void reset() {
+        if (bindingCount_ > 0) {
+            Arrays.fill(bindings_, 0, bindingCount_, null);
+        }
         bindingCount_ = 0;
         currentContext_ = 0;
         contextStarts_[0] = 0;
         declarePrefix("xml", XML_URI);
         declarePrefix("xmlns", XMLNS_URI);
+        pushContext();
     }
 
     @Override
@@ -59,8 +63,12 @@ public class NamespaceSupport implements NamespaceContext {
 
     @Override
     public void popContext() {
-        if (currentContext_ > 0) {
-            bindingCount_ = contextStarts_[currentContext_--];
+        if (currentContext_ > 1) {
+            final int newCount = contextStarts_[currentContext_--];
+            if (bindingCount_ > newCount) {
+                Arrays.fill(bindings_, newCount, bindingCount_, null);
+                bindingCount_ = newCount;
+            }
         }
     }
 

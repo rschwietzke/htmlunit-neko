@@ -37,6 +37,8 @@ import org.w3c.dom.html.HTMLTitleElement;
  */
 public class HTMLDocumentImpl extends DocumentImpl implements HTMLDocument {
 
+    private static final String XHTML_NAMESPACE_URI = "http://www.w3.org/1999/xhtml";
+
     private HTMLCollectionImpl images_;
     private HTMLCollectionImpl applets_;
     private HTMLCollectionImpl links_;
@@ -83,7 +85,8 @@ public class HTMLDocumentImpl extends DocumentImpl implements HTMLDocument {
         final HTMLElement head = getHead();
         final NodeList list = head.getElementsByTagName("TITLE");
         if (list.getLength() > 0) {
-            return ((HTMLTitleElement) list.item(0)).getText();
+            final Node item = list.item(0);
+            return item instanceof HTMLTitleElement title ? title.getText() : item.getTextContent();
         }
         return "";
     }
@@ -93,7 +96,13 @@ public class HTMLDocumentImpl extends DocumentImpl implements HTMLDocument {
         final HTMLElement head = getHead();
         final NodeList list = head.getElementsByTagName("TITLE");
         if (list.getLength() > 0) {
-            ((HTMLTitleElement) list.item(0)).setText(newTitle);
+            final Node item = list.item(0);
+            if (item instanceof HTMLTitleElement title) {
+                title.setText(newTitle);
+            }
+            else {
+                item.setTextContent(newTitle);
+            }
         }
         else {
             final HTMLTitleElement title = new HTMLTitleElementImpl(this, "TITLE");
@@ -120,6 +129,11 @@ public class HTMLDocumentImpl extends DocumentImpl implements HTMLDocument {
     public synchronized void setBody(final HTMLElement newBody) {
         final Node html = getDocumentElement();
         final Node head = getHead();
+        images_ = null;
+        applets_ = null;
+        links_ = null;
+        forms_ = null;
+        anchors_ = null;
         for (Node node = head.getNextSibling(); node != null; node = node.getNextSibling()) {
             if (node instanceof HTMLBodyElement || node instanceof HTMLFrameSetElement) {
                 if (node == newBody) {
@@ -134,6 +148,9 @@ public class HTMLDocumentImpl extends DocumentImpl implements HTMLDocument {
 
     @Override
     public synchronized Element getElementById(final String elementId) {
+        if (elementId == null || elementId.isEmpty()) {
+            return null;
+        }
         final Element fast = super.getElementById(elementId);
         if (fast != null) {
             return fast;
@@ -180,7 +197,7 @@ public class HTMLDocumentImpl extends DocumentImpl implements HTMLDocument {
         if (namespaceURI == null || namespaceURI.isEmpty()) {
             return createElement(qualifiedName);
         }
-        if (org.htmlunit.cyberneko.filters.NamespaceBinder.XHTML_1_0_URI.equals(namespaceURI)
+        if (XHTML_NAMESPACE_URI.equals(namespaceURI)
                 && localpart != null
                 && ("body".equalsIgnoreCase(localpart)
                         || "html".equalsIgnoreCase(localpart)
@@ -319,42 +336,52 @@ public class HTMLDocumentImpl extends DocumentImpl implements HTMLDocument {
 
     @Override
     public HTMLCollection getImages() {
-        if (images_ == null) {
-            images_ = new HTMLCollectionImpl(getBody(), HTMLCollectionImpl.IMAGE);
+        synchronized (this) {
+            if (images_ == null) {
+                images_ = new HTMLCollectionImpl(getBody(), HTMLCollectionImpl.IMAGE);
+            }
+            return images_;
         }
-        return images_;
     }
 
     @Override
     public HTMLCollection getApplets() {
-        if (applets_ == null) {
-            applets_ = new HTMLCollectionImpl(getBody(), HTMLCollectionImpl.APPLET);
+        synchronized (this) {
+            if (applets_ == null) {
+                applets_ = new HTMLCollectionImpl(getBody(), HTMLCollectionImpl.APPLET);
+            }
+            return applets_;
         }
-        return applets_;
     }
 
     @Override
     public HTMLCollection getLinks() {
-        if (links_ == null) {
-            links_ = new HTMLCollectionImpl(getBody(), HTMLCollectionImpl.LINK);
+        synchronized (this) {
+            if (links_ == null) {
+                links_ = new HTMLCollectionImpl(getBody(), HTMLCollectionImpl.LINK);
+            }
+            return links_;
         }
-        return links_;
     }
 
     @Override
     public HTMLCollection getForms() {
-        if (forms_ == null) {
-            forms_ = new HTMLCollectionImpl(getBody(), HTMLCollectionImpl.FORM);
+        synchronized (this) {
+            if (forms_ == null) {
+                forms_ = new HTMLCollectionImpl(getBody(), HTMLCollectionImpl.FORM);
+            }
+            return forms_;
         }
-        return forms_;
     }
 
     @Override
     public HTMLCollection getAnchors() {
-        if (anchors_ == null) {
-            anchors_ = new HTMLCollectionImpl(getBody(), HTMLCollectionImpl.ANCHOR);
+        synchronized (this) {
+            if (anchors_ == null) {
+                anchors_ = new HTMLCollectionImpl(getBody(), HTMLCollectionImpl.ANCHOR);
+            }
+            return anchors_;
         }
-        return anchors_;
     }
 
     @Override
