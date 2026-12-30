@@ -14,9 +14,11 @@
  */
 package org.htmlunit.cyberneko.xerces.dom;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.WeakHashMap;
 
 import org.htmlunit.cyberneko.xerces.util.DOMMessageFormatter;
 import org.w3c.dom.DOMException;
@@ -32,7 +34,8 @@ import org.w3c.dom.events.EventTarget;
 
 /**
  * Abstract base class for all DOM nodes. Packs node boolean properties into a single {@code short}
- * bitfield and stores optional user data lazily so minimal HTML nodes stay compact in memory.
+ * bitfield and delegates rare user-data storage to {@link CoreDocumentImpl} so every DOM node
+ * saves an object reference field (8 bytes per node under CompressedOops alignment).
  */
 public abstract class NodeImpl implements Node, NodeList, EventTarget, Cloneable {
 
@@ -65,15 +68,18 @@ public abstract class NodeImpl implements Node, NodeList, EventTarget, Cloneable
     protected static final int NORMALIZED = 0x0100;
     /** Flag bit: attribute is an ID attribute. */
     protected static final int ID = 0x0200;
+    /** Private flag bit: node has entries in document or orphan user-data table. */
+    private static final int HASUSERDATA = 0x0400;
+
+    /** Fallback user-data storage for standalone nodes without an owning document (e.g. unattached DocumentType). */
+    private static final Map<Node, Map<String, Object>> ORPHAN_USER_DATA =
+            Collections.synchronizedMap(new WeakHashMap<>());
 
     /** Parent node when {@link #isOwned()}, otherwise owning {@link CoreDocumentImpl}. */
     protected NodeImpl ownerNode_;
 
     /** Packed boolean flags (see constants above). */
     private short flags_;
-
-    /** Lazily allocated user-data map. */
-    private Map<String, Object> userData_;
 
     /**
      * Creates a node belonging to {@code ownerDocument}.
@@ -116,7 +122,7 @@ public abstract class NodeImpl implements Node, NodeList, EventTarget, Cloneable
         }
         clone.ownerNode_ = ownerDocument();
         clone.isOwned(false);
-        clone.userData_ = null;
+        clone.flags_ &= ~HASUSERDATA;
         return clone;
     }
 
@@ -136,6 +142,9 @@ public abstract class NodeImpl implements Node, NodeList, EventTarget, Cloneable
     }
 
     protected void setOwnerDocument(final CoreDocumentImpl doc) {
+        if ((flags_ & HASUSERDATA) != 0) {
+            transferUserDataTo(doc);
+        }
         if (!isOwned()) {
             ownerNode_ = doc;
         }
@@ -603,18 +612,77 @@ public abstract class NodeImpl implements Node, NodeList, EventTarget, Cloneable
 
     @Override
     public Object setUserData(final String key, final Object data, final UserDataHandler handler) {
+        final CoreDocumentImpl doc = ownerDocument();
         if (data == null) {
-            return userData_ != null ? userData_.remove(key) : null;
+            if ((flags_ & HASUSERDATA) == 0) {
+                return null;
+            }
+            if (doc != null) {
+                return doc.setNodeUserData(this, key, null);
+            }
+            synchronized (ORPHAN_USER_DATA) {
+                final Map<String, Object> map = ORPHAN_USER_DATA.get(this);
+                if (map == null) {
+                    return null;
+                }
+                final Object prev = map.remove(key);
+                if (map.isEmpty()) {
+                    ORPHAN_USER_DATA.remove(this);
+                    flags_ &= ~HASUSERDATA;
+                }
+                return prev;
+            }
         }
-        if (userData_ == null) {
-            userData_ = new HashMap<>(4);
+        flags_ |= HASUSERDATA;
+        if (doc != null) {
+            return doc.setNodeUserData(this, key, data);
         }
-        return userData_.put(key, data);
+        synchronized (ORPHAN_USER_DATA) {
+            return ORPHAN_USER_DATA.computeIfAbsent(this, ignored -> new HashMap<>(4)).put(key, data);
+        }
     }
 
     @Override
     public Object getUserData(final String key) {
-        return userData_ != null ? userData_.get(key) : null;
+        if ((flags_ & HASUSERDATA) == 0) {
+            return null;
+        }
+        final CoreDocumentImpl doc = ownerDocument();
+        if (doc != null) {
+            return doc.getNodeUserData(this, key);
+        }
+        synchronized (ORPHAN_USER_DATA) {
+            final Map<String, Object> map = ORPHAN_USER_DATA.get(this);
+            return map != null ? map.get(key) : null;
+        }
+    }
+
+    private void transferUserDataTo(final CoreDocumentImpl newDoc) {
+        final CoreDocumentImpl oldDoc = ownerDocument();
+        if (oldDoc == newDoc) {
+            return;
+        }
+        final Map<String, Object> map;
+        if (oldDoc != null) {
+            map = oldDoc.removeNodeUserDataMap(this);
+        }
+        else {
+            map = ORPHAN_USER_DATA.remove(this);
+        }
+        if (map == null || map.isEmpty()) {
+            flags_ &= ~HASUSERDATA;
+            return;
+        }
+        if (newDoc != null) {
+            newDoc.putNodeUserDataMap(this, map);
+        }
+        else {
+            ORPHAN_USER_DATA.put(this, map);
+        }
+    }
+
+    final void clearHasUserDataFlag() {
+        flags_ &= ~HASUSERDATA;
     }
 
     protected void changed() {

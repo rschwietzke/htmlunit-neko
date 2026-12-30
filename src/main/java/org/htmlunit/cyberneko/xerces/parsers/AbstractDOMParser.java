@@ -21,6 +21,7 @@ import java.util.Stack;
 import org.htmlunit.cyberneko.xerces.dom.AttrImpl;
 import org.htmlunit.cyberneko.xerces.dom.CoreDocumentImpl;
 import org.htmlunit.cyberneko.xerces.dom.DocumentImpl;
+import org.htmlunit.cyberneko.xerces.dom.ElementImpl;
 import org.htmlunit.cyberneko.xerces.util.DOMMessageFormatter;
 import org.htmlunit.cyberneko.xerces.util.ErrorHandlerWrapper;
 import org.htmlunit.cyberneko.xerces.util.SAXMessageFormatter;
@@ -218,18 +219,23 @@ public class AbstractDOMParser extends AbstractXMLDocumentParser {
         setCharacterData(false);
         final Element el = createElementNode(element);
         final int attrCount = attributes != null ? attributes.getLength() : 0;
-        for (int i = 0; i < attrCount; i++) {
-            final QName attrName = attributes.getName(i);
-            final Attr attr = createAttrNode(attrName);
-            attr.setValue(attributes.getValue(i));
-            if (attr instanceof AttrImpl attrImpl) {
-                attrImpl.setSpecified(attributes.isSpecified(i));
+        if (attrCount > 0) {
+            if (el instanceof ElementImpl elemImpl) {
+                elemImpl.ensureAttributeCapacity(attrCount);
             }
-            if (fNamespaceAware && attrName.getUri() != null) {
-                el.setAttributeNodeNS(attr);
-            }
-            else {
-                el.setAttributeNode(attr);
+            for (int i = 0; i < attrCount; i++) {
+                final QName attrName = attributes.getName(i);
+                final Attr attr = createAttrNode(attrName);
+                attr.setValue(attributes.getValue(i));
+                if (attr instanceof AttrImpl attrImpl) {
+                    attrImpl.setSpecified(attributes.isSpecified(i));
+                }
+                if (fNamespaceAware && attrName.getUri() != null) {
+                    el.setAttributeNodeNS(attr);
+                }
+                else {
+                    el.setAttributeNode(attr);
+                }
             }
         }
         fCurrentNode.appendChild(el);
@@ -245,23 +251,18 @@ public class AbstractDOMParser extends AbstractXMLDocumentParser {
 
     @Override
     public void characters(final XMLString text, final Augmentations augs) throws XNIException {
-        if (text.length() == 0) {
+        final int len = text.length();
+        if (len == 0) {
             return;
         }
         if (fInCDATASection && fCreateCDATANodes) {
-            if (fCurrentCDATASection == null) {
-                fStringBuffer.append(text);
-                fCurrentCDATASection = fDocumentImpl.createCDATASection(fStringBuffer.toString());
-                fStringBuffer.clear();
-                fCurrentNode.appendChild(fCurrentCDATASection);
-            }
-            else {
-                fCurrentCDATASection.appendData(text.toString());
-            }
+            fStringBuffer.append(text);
             return;
         }
-        // Xerces-compatible 1-chunk fast path: append a Text node directly on the first chunk,
-        // and only buffer into fStringBuffer when multiple consecutive chunks arrive.
+        if (!fFirstChunk && fStringBuffer.length() > 0) {
+            fStringBuffer.append(text);
+            return;
+        }
         final Node lastChild = fCurrentNode != null ? fCurrentNode.getLastChild() : null;
         if (fFirstChunk && lastChild instanceof Text textNode) {
             fStringBuffer.clear();
@@ -270,12 +271,17 @@ public class AbstractDOMParser extends AbstractXMLDocumentParser {
             textNode.setNodeValue("");
             fFirstChunk = false;
         }
-        else if (!fFirstChunk && fStringBuffer.length() > 0) {
-            fStringBuffer.append(text);
-        }
         else if (fCurrentNode != null) {
-            fCurrentNode.appendChild(fDocumentImpl.createTextNode(text.toString()));
-            fFirstChunk = true;
+            // Buffer full-sized scanner chunks directly so multi-chunk <script>/<style>/prose runs
+            // avoid allocating and immediately discarding an initial 2 KB String.
+            if (len >= 1024 && fCurrentNode != fDocument) {
+                fStringBuffer.append(text);
+                fFirstChunk = false;
+            }
+            else {
+                fCurrentNode.appendChild(fDocumentImpl.createTextNode(text.toString()));
+                fFirstChunk = true;
+            }
         }
     }
 
@@ -372,12 +378,25 @@ public class AbstractDOMParser extends AbstractXMLDocumentParser {
         if (!sawChars && fStringBuffer.length() > 0 && fCurrentNode != null) {
             final String value = fStringBuffer.toString();
             fStringBuffer.clear();
-            final Node lastChild = fCurrentNode.getLastChild();
-            if (lastChild instanceof Text textNode) {
-                textNode.setNodeValue(value);
+            if (fInCDATASection && fCreateCDATANodes) {
+                if (fCurrentCDATASection == null) {
+                    fCurrentCDATASection = fDocumentImpl.createCDATASection(value);
+                    fCurrentNode.appendChild(fCurrentCDATASection);
+                }
+                else {
+                    final String prev = fCurrentCDATASection.getNodeValue();
+                    fCurrentCDATASection.setNodeValue(prev == null || prev.isEmpty() ? value : prev + value);
+                }
             }
             else {
-                fCurrentNode.appendChild(fDocumentImpl.createTextNode(value));
+                final Node lastChild = fCurrentNode.getLastChild();
+                if (lastChild instanceof Text textNode) {
+                    final String prev = textNode.getNodeValue();
+                    textNode.setNodeValue(prev == null || prev.isEmpty() ? value : prev + value);
+                }
+                else {
+                    fCurrentNode.appendChild(fDocumentImpl.createTextNode(value));
+                }
             }
         }
     }

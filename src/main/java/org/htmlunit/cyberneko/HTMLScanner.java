@@ -149,11 +149,22 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
     private static final byte END_TAG_TERM_BIT = 0x02;
     private static final byte[] ASCII_CLASS = new byte[128];
 
-    /** Static zero-allocation intern table for common HTML tag & attribute names. */
-    private static final int NAME_TABLE_SIZE = 512;
+    /** Static zero-allocation intern table for common HTML/SVG/ARIA tag & attribute names. */
+    private static final int NAME_TABLE_SIZE = 1024;
     private static final int NAME_TABLE_MASK = NAME_TABLE_SIZE - 1;
     private static final String[] INTERN_LOWER = new String[NAME_TABLE_SIZE];
     private static final String[] INTERN_UPPER = new String[NAME_TABLE_SIZE];
+
+    /** Preallocated single-character ASCII strings for zero-allocation 1-char attribute values. */
+    private static final String[] ASCII_CHAR_STRINGS = new String[128];
+
+    private static final int MAX_CACHED_NAME_LEN = 48;
+    private static final int DYN_NAME_CACHE_SIZE = 512;
+    private static final int DYN_NAME_CACHE_MASK = DYN_NAME_CACHE_SIZE - 1;
+
+    private static final int MAX_CACHED_ATTR_VALUE_LEN = 32;
+    private static final int ATTR_VALUE_CACHE_SIZE = 512;
+    private static final int ATTR_VALUE_CACHE_MASK = ATTR_VALUE_CACHE_SIZE - 1;
 
     static {
         ASCII_CLASS['\t'] = WS_BIT | END_TAG_TERM_BIT;
@@ -163,6 +174,10 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         ASCII_CLASS[' '] = WS_BIT | END_TAG_TERM_BIT;
         ASCII_CLASS['/'] = END_TAG_TERM_BIT;
         ASCII_CLASS['>'] = END_TAG_TERM_BIT;
+
+        for (int i = 0; i < 128; i++) {
+            ASCII_CHAR_STRINGS[i] = String.valueOf((char) i);
+        }
 
         final String[] commonNames = {
             "a", "abbr", "acronym", "address", "applet", "area", "article", "aside", "audio",
@@ -174,11 +189,11 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             "input", "ins", "kbd", "keygen", "label", "legend", "li", "link", "listing", "main", "map",
             "mark", "marquee", "menu", "meta", "meter", "nav", "nobr", "noembed", "noframes", "noscript",
             "object", "ol", "optgroup", "option", "output", "p", "param", "picture", "plaintext", "pre",
-            "progress", "q", "rb", "rbc", "rp", "rt", "rtc", "ruby", "s", "samp", "script", "section",
-            "select", "slot", "small", "source", "span", "strike", "strong", "style", "sub", "summary",
-            "sup", "svg", "table", "tbody", "td", "template", "textarea", "tfoot", "th", "thead", "time",
-            "title", "tr", "track", "tt", "u", "ul", "var", "video", "wbr", "xmp",
-            // common attributes
+            "progress", "q", "rb", "rbc", "rp", "rt", "rtc", "ruby", "s", "samp", "script", "search",
+            "section", "select", "slot", "small", "source", "span", "strike", "strong", "style", "sub",
+            "summary", "sup", "svg", "table", "tbody", "td", "template", "textarea", "tfoot", "th",
+            "thead", "time", "title", "tr", "track", "tt", "u", "ul", "var", "video", "wbr", "xmp",
+            // common HTML/ARIA/SVG/microdata attributes
             "id", "class", "href", "src", "alt", "type", "name", "value", "rel", "target", "action",
             "method", "content", "charset", "http-equiv", "lang", "dir", "role", "tabindex", "placeholder",
             "disabled", "checked", "selected", "readonly", "multiple", "required", "autofocus", "autocomplete",
@@ -187,8 +202,17 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             "media", "crossorigin", "integrity", "async", "defer", "nonce", "loading", "decoding", "sizes",
             "srcset", "poster", "controls", "loop", "muted", "preload", "sandbox", "allow", "frameborder",
             "scrolling", "onclick", "onchange", "onload", "onsubmit", "oninput", "onfocus", "onblur",
+            "hidden", "draggable", "contenteditable", "spellcheck", "translate", "inputmode", "enterkeyhint",
+            "referrerpolicy", "fetchpriority", "datetime", "itemscope", "itemtype", "itemprop", "part",
+            "popover", "popovertarget", "inert", "is", "as", "color", "face", "bgcolor", "nowrap",
             "data-id", "data-idx", "data-k", "data-action", "data-sku", "data-rows", "data-value", "data-type",
-            "aria-label", "aria-hidden", "aria-expanded", "aria-controls", "aria-selected", "viewbox", "xmlns"
+            "data-index", "data-count", "data-testid", "data-state", "data-target", "data-toggle",
+            "data-dfn-type", "data-lt", "data-noindex", "data-level", "data-x", "data-available", "data-stream",
+            "aria-label", "aria-hidden", "aria-expanded", "aria-controls", "aria-selected", "aria-describedby",
+            "aria-labelledby", "aria-live", "aria-atomic", "aria-current", "aria-disabled", "aria-haspopup",
+            "viewbox", "xmlns", "xmlns:xlink", "xlink:href", "focusable", "fill", "stroke", "stroke-width",
+            "d", "cx", "cy", "r", "rx", "ry", "x", "y", "x1", "y1", "x2", "y2", "points", "transform",
+            "path", "g", "circle", "rect", "line", "polyline", "polygon", "defs", "use", "symbol", "clippath"
         };
         for (final String lower : commonNames) {
             final int h = hashChars(lower);
@@ -280,6 +304,14 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
     private int fSavedSvgTop_;
     private String fLastNumericRawRef_;
     private IncrementalEvaluation fActiveIncremental_;
+    private String fLastScannedLowerName_;
+    private String[] fDynNames_;
+    private int fDynNameMisses_;
+    private char[] fCaseFoldBuf_;
+    private String[] fAttrValueCache_;
+    private int fAttrValueCalls_;
+    private byte[] fDecodeBuffer_;
+    private char[] fReusableEntityChars_;
 
     HTMLScanner(final HTMLConfiguration htmlConfiguration) {
         htmlConfiguration_ = htmlConfiguration;
@@ -737,10 +769,9 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
     }
 
     static boolean isHtmlWhitespace(final XMLString text) {
-        final char[] chars = text.getChars();
         final int len = text.length();
         for (int i = 0; i < len; i++) {
-            if (!isHtmlWhitespace(chars[i])) {
+            if (!isHtmlWhitespace(text.unsafeCharAt(i))) {
                 return false;
             }
         }
@@ -955,6 +986,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
     }
 
     protected String scanTagName() throws IOException {
+        fLastScannedLowerName_ = null;
         return scanName(true, fNamesElems);
     }
 
@@ -1012,7 +1044,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                 return null;
             }
             entity.consumeTo(pos);
-            return internOrCreateName(buf, start, count, hash, hasUpper, hasLower, namesMode);
+            return internOrCreateName(buf, start, count, hash, hasUpper, hasLower, namesMode, isTagName);
         }
 
         // Slow path: crosses buffer boundary or contains NUL.
@@ -1047,11 +1079,15 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         if (nameBuf.length() == 0) {
             return null;
         }
-        return switch (namesMode) {
+        final String result = switch (namesMode) {
             case NAMES_UPPERCASE -> nameBuf.toUpperCase(Locale.ROOT).toString();
             case NAMES_LOWERCASE -> nameBuf.toLowerCase(Locale.ROOT).toString();
             default -> nameBuf.toString();
         };
+        if (isTagName) {
+            fLastScannedLowerName_ = namesMode == NAMES_LOWERCASE ? result : toLowerAscii(result);
+        }
+        return result;
     }
 
     protected void scanEntityRef(final XMLString str, final XMLString content, final boolean isAttribute)
@@ -1400,7 +1436,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                     encoding = fDefaultIANAEncoding;
                 }
                 final String targetJavaEnc = topLevel ? fJavaEncoding : resolveJavaEncoding(encoding);
-                reader = createReader(stream, targetJavaEnc);
+                reader = createReader(stream, targetJavaEnc, topLevel);
                 if (topLevel && StandardEncodingTranslator.REPLACEMENT.equals(targetJavaEnc)) {
                     fByteStream = null;
                 }
@@ -1420,7 +1456,33 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             fJavaEncoding = resolveJavaEncoding(fIANAEncoding);
             fCanChangeEncoding_ = false;
         }
-        return new CurrentEntity(reader, fReaderBufferSize_, pubid, sysid, baseSysid, litSysid, fIANAEncoding);
+        final char[] reusableChars = topLevel ? acquireTopLevelEntityChars(fReaderBufferSize_) : null;
+        return new CurrentEntity(reader, fReaderBufferSize_, reusableChars,
+                pubid, sysid, baseSysid, litSysid, fIANAEncoding);
+    }
+
+    private char[] acquireTopLevelEntityChars(final int bufferSize) {
+        final int needed = Math.max(64, bufferSize) + CurrentEntity.REWIND_MARGIN;
+        char[] buf = fReusableEntityChars_;
+        if (buf == null || buf.length != needed) {
+            buf = new char[needed];
+            if (needed <= 16_384) {
+                fReusableEntityChars_ = buf;
+            }
+        }
+        return buf;
+    }
+
+    private byte[] acquireDecodeBuffer(final boolean topLevel) {
+        if (!topLevel) {
+            return new byte[1024];
+        }
+        byte[] buf = fDecodeBuffer_;
+        if (buf == null) {
+            buf = new byte[FastCharsetReaders.DEFAULT_BYTE_BUFFER_SIZE];
+            fDecodeBuffer_ = buf;
+        }
+        return buf;
     }
 
     private String resolveJavaEncoding(final String label) {
@@ -1452,7 +1514,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         }
     }
 
-    private static Reader createReader(final InputStream stream, final String javaEncoding) {
+    private Reader createReader(final InputStream stream, final String javaEncoding, final boolean topLevel) {
         if (StandardEncodingTranslator.REPLACEMENT.equals(javaEncoding)) {
             try {
                 return new StringReader(stream.read() == -1 ? "" : "\uFFFD");
@@ -1463,6 +1525,10 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             finally {
                 closeStreamQuietly(stream);
             }
+        }
+        final Reader fast = FastCharsetReaders.tryCreate(stream, javaEncoding, acquireDecodeBuffer(topLevel));
+        if (fast != null) {
+            return fast;
         }
         try {
             return new InputStreamReader(stream, javaEncoding);
@@ -1524,7 +1590,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         }
         // Keep unread bytes from fByteStream in pushback_ via clear() while swapping to the new decoder.
         fByteStream.clear();
-        fCurrentEntity.switchStreamInPlace(createReader(fByteStream, javaEnc), fIANAEncoding);
+        fCurrentEntity.switchStreamInPlace(createReader(fByteStream, javaEnc, true), fIANAEncoding);
         return false;
     }
 
@@ -1690,9 +1756,10 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         }
     }
 
-    private static String internOrCreateName(final char[] buf, final int off, final int len,
-            final int hash, final boolean hasUpper, final boolean hasLower, final short namesMode) {
-        // Probe static zero-allocation table first.
+    private String internOrCreateName(final char[] buf, final int off, final int len,
+            final int hash, final boolean hasUpper, final boolean hasLower,
+            final short namesMode, final boolean isTagName) {
+        // 1. Probe shared static zero-allocation table first.
         int pos = mix(hash) & NAME_TABLE_MASK;
         while (true) {
             final String lower = INTERN_LOWER[pos];
@@ -1700,22 +1767,232 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                 break;
             }
             if (lower.length() == len && matchesAsciiFold(lower, buf, off, len)) {
+                if (isTagName) {
+                    fLastScannedLowerName_ = lower;
+                }
                 if (namesMode == NAMES_LOWERCASE || (namesMode == NAMES_NO_CHANGE && !hasUpper)) {
                     return lower;
                 }
                 if (namesMode == NAMES_UPPERCASE || (namesMode == NAMES_NO_CHANGE && !hasLower)) {
                     return INTERN_UPPER[pos];
                 }
-                return new String(buf, off, len);
+                return internDynamicName(buf, off, len, hash, false, false);
             }
             pos = (pos + 1) & NAME_TABLE_MASK;
         }
-        final String raw = new String(buf, off, len);
-        return switch (namesMode) {
-            case NAMES_UPPERCASE -> toUpperAscii(raw);
-            case NAMES_LOWERCASE -> toLowerAscii(raw);
-            default -> raw;
-        };
+
+        // 2. Dynamic or custom tag/attribute name: fold case directly from char[] and probe warm-gated cache.
+        final boolean forceLower = namesMode == NAMES_LOWERCASE && hasUpper;
+        final boolean forceUpper = namesMode == NAMES_UPPERCASE && hasLower;
+        final String resolved = internDynamicName(buf, off, len, hash, forceLower, forceUpper);
+        if (isTagName) {
+            if (namesMode == NAMES_LOWERCASE || !hasUpper) {
+                fLastScannedLowerName_ = resolved;
+            }
+            else {
+                fLastScannedLowerName_ = internDynamicName(buf, off, len, hash, true, false);
+            }
+        }
+        return resolved;
+    }
+
+    /**
+     * Resolves a dynamic/custom tag or attribute name from {@code buf[off..off+len)} using a
+     * warm-gated 512-slot 2-way associative per-scanner cache so custom elements, {@code data-*},
+     * SVG, and uppercase/mixed-case identifiers avoid repeated {@link String} allocations without
+     * imposing eager cache array allocations on tiny single-element {@code innerHTML} snippets.
+     */
+    private String internDynamicName(final char[] buf, final int off, final int len,
+            final int foldedHash, final boolean toLower, final boolean toUpper) {
+        if (len > MAX_CACHED_NAME_LEN) {
+            return createFoldedString(buf, off, len, toLower, toUpper);
+        }
+        String[] cache = fDynNames_;
+        if (cache == null) {
+            if (++fDynNameMisses_ <= 3) {
+                return createFoldedString(buf, off, len, toLower, toUpper);
+            }
+            cache = new String[DYN_NAME_CACHE_SIZE];
+            fDynNames_ = cache;
+        }
+        // Distinguish raw vs lowercased vs uppercased target representations in slot selection.
+        final int modeSalt = toLower ? 0x13579BDF : (toUpper ? 0x2468ACE0 : 0);
+        final int slot0 = mix(foldedHash ^ modeSalt) & DYN_NAME_CACHE_MASK;
+        final String s0 = cache[slot0];
+        if (s0 != null && s0.length() == len && matchesTargetCase(s0, buf, off, len, toLower, toUpper)) {
+            return s0;
+        }
+        final int slot1 = slot0 ^ 1;
+        final String s1 = cache[slot1];
+        if (s1 != null && s1.length() == len && matchesTargetCase(s1, buf, off, len, toLower, toUpper)) {
+            cache[slot0] = s1;
+            cache[slot1] = s0;
+            return s1;
+        }
+        final String created = createFoldedString(buf, off, len, toLower, toUpper);
+        cache[slot1] = s0;
+        cache[slot0] = created;
+        return created;
+    }
+
+    private String createFoldedString(final char[] buf, final int off, final int len,
+            final boolean toLower, final boolean toUpper) {
+        if (!toLower && !toUpper) {
+            return new String(buf, off, len);
+        }
+        char[] scratch = fCaseFoldBuf_;
+        if (scratch == null || scratch.length < len) {
+            scratch = new char[Math.max(MAX_CACHED_NAME_LEN, len)];
+            if (len <= MAX_CACHED_NAME_LEN) {
+                fCaseFoldBuf_ = scratch;
+            }
+        }
+        if (toLower) {
+            for (int i = 0; i < len; i++) {
+                final char c = buf[off + i];
+                scratch[i] = (c >= 'A' && c <= 'Z') ? (char) (c + 32) : c;
+            }
+        }
+        else {
+            for (int i = 0; i < len; i++) {
+                final char c = buf[off + i];
+                scratch[i] = (c >= 'a' && c <= 'z') ? (char) (c - 32) : c;
+            }
+        }
+        return new String(scratch, 0, len);
+    }
+
+    private static boolean matchesTargetCase(final String candidate, final char[] buf,
+            final int off, final int len, final boolean toLower, final boolean toUpper) {
+        if (!toLower && !toUpper) {
+            for (int i = 0; i < len; i++) {
+                if (candidate.charAt(i) != buf[off + i]) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (toLower) {
+            for (int i = 0; i < len; i++) {
+                char c = buf[off + i];
+                if (c >= 'A' && c <= 'Z') {
+                    c = (char) (c + 32);
+                }
+                if (candidate.charAt(i) != c) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        for (int i = 0; i < len; i++) {
+            char c = buf[off + i];
+            if (c >= 'a' && c <= 'z') {
+                c = (char) (c - 32);
+            }
+            if (candidate.charAt(i) != c) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Interns short attribute values ({@code <= 48} chars) directly from {@code buf[off..off+len)}
+     * using preallocated single-char ASCII strings and a warm-gated 512-slot 2-way associative cache.
+     */
+    private String internAttrValue(final char[] buf, final int off, final int len) {
+        if (len == 0) {
+            return "";
+        }
+        final char c0 = buf[off];
+        if (len == 1) {
+            return c0 < 128 ? ASCII_CHAR_STRINGS[c0] : String.valueOf(c0);
+        }
+        if (len > MAX_CACHED_ATTR_VALUE_LEN || (len > 7 && (c0 == '/' || c0 == '#'))) {
+            return new String(buf, off, len);
+        }
+        String[] cache = fAttrValueCache_;
+        if (cache == null) {
+            if (++fAttrValueCalls_ <= 4) {
+                return new String(buf, off, len);
+            }
+            cache = new String[ATTR_VALUE_CACHE_SIZE];
+            fAttrValueCache_ = cache;
+        }
+        int h = 0;
+        for (int i = 0; i < len; i++) {
+            h = 31 * h + buf[off + i];
+        }
+        final int slot0 = mix(h) & ATTR_VALUE_CACHE_MASK;
+        final String s0 = cache[slot0];
+        if (s0 != null && s0.length() == len && matchesExact(s0, buf, off, len)) {
+            return s0;
+        }
+        final int slot1 = slot0 ^ 1;
+        final String s1 = cache[slot1];
+        if (s1 != null && s1.length() == len && matchesExact(s1, buf, off, len)) {
+            cache[slot0] = s1;
+            cache[slot1] = s0;
+            return s1;
+        }
+        final String created = new String(buf, off, len);
+        cache[slot1] = s0;
+        cache[slot0] = created;
+        return created;
+    }
+
+    /**
+     * Interns short attribute values accumulated in an {@link XMLString} (unquoted or entity-bearing).
+     */
+    private String internAttrValue(final XMLString str) {
+        final int len = str.length();
+        if (len == 0) {
+            return "";
+        }
+        final char c0 = str.unsafeCharAt(0);
+        if (len == 1) {
+            return c0 < 128 ? ASCII_CHAR_STRINGS[c0] : String.valueOf(c0);
+        }
+        if (len > MAX_CACHED_ATTR_VALUE_LEN || (len > 7 && (c0 == '/' || c0 == '#'))) {
+            return str.toString();
+        }
+        String[] cache = fAttrValueCache_;
+        if (cache == null) {
+            if (++fAttrValueCalls_ <= 4) {
+                return str.toString();
+            }
+            cache = new String[ATTR_VALUE_CACHE_SIZE];
+            fAttrValueCache_ = cache;
+        }
+        int h = 0;
+        for (int i = 0; i < len; i++) {
+            h = 31 * h + str.unsafeCharAt(i);
+        }
+        final int slot0 = mix(h) & ATTR_VALUE_CACHE_MASK;
+        final String s0 = cache[slot0];
+        if (s0 != null && s0.length() == len && XMLString.equals(s0, str)) {
+            return s0;
+        }
+        final int slot1 = slot0 ^ 1;
+        final String s1 = cache[slot1];
+        if (s1 != null && s1.length() == len && XMLString.equals(s1, str)) {
+            cache[slot0] = s1;
+            cache[slot1] = s0;
+            return s1;
+        }
+        final String created = str.toString();
+        cache[slot1] = s0;
+        cache[slot0] = created;
+        return created;
+    }
+
+    private static boolean matchesExact(final String s, final char[] buf, final int off, final int len) {
+        for (int i = 0; i < len; i++) {
+            if (s.charAt(i) != buf[off + i]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean matchesAsciiFold(final String lower, final char[] buf, final int off, final int len) {
@@ -2050,7 +2327,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                     }
                 }
                 if (fStringBuffer.length() > 0) {
-                    if (!isHtmlWhitespace(fStringBuffer)) {
+                    if (fCanChangeEncoding_ && !isHtmlWhitespace(fStringBuffer)) {
                         stopPlaybackRecording();
                     }
                     fDocumentHandler.characters(fStringBuffer, fAugmentations_ ? locationAugs(entity) : null);
@@ -2167,7 +2444,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                             final Augmentations preAugs = fAugmentations_
                                     ? locationAugs(fBeginLineNumber, fBeginColumnNumber,
                                             fBeginCharacterOffset, entLine, entCol - 1, entOff) : null;
-                            if (!isHtmlWhitespace(out)) {
+                            if (fCanChangeEncoding_ && !isHtmlWhitespace(out)) {
                                 stopPlaybackRecording();
                             }
                             fDocumentHandler.characters(out, preAugs);
@@ -2192,7 +2469,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                             }
                         }
                         if (out.length() > 0 && fDocumentHandler != null) {
-                            if (!isHtmlWhitespace(out)) {
+                            if (fCanChangeEncoding_ && !isHtmlWhitespace(out)) {
                                 stopPlaybackRecording();
                             }
                             fDocumentHandler.characters(out, fAugmentations_ ? locationAugs(entity) : null);
@@ -2592,7 +2869,8 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
             if (rawname == null) {
                 return -1;
             }
-            final String lower = toLowerAscii(rawname);
+            final String lower = fLastScannedLowerName_ != null
+                    ? fLastScannedLowerName_ : toLowerAscii(rawname);
             fAttributes_.removeAllAttributes();
             fSeenAttrs_.clear();
             boolean selfClosing = false;
@@ -2754,7 +3032,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                             pos++;
                         }
                         if (pos < len && buf[pos] == quote) {
-                            value = (pos == start) ? "" : new String(buf, start, pos - start);
+                            value = (pos == start) ? "" : internAttrValue(buf, start, pos - start);
                             entity.consumeTo(pos + 1);
                         }
                         else {
@@ -2766,7 +3044,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                             if (scanAttributeQuotedValue(quote, entity, fStringBuffer, null, false) == -1) {
                                 fLastWasUnclosedCommentOrCdata_ = true;
                             }
-                            value = fStringBuffer.toString();
+                            value = internAttrValue(fStringBuffer);
                         }
                     }
                     else {
@@ -2777,7 +3055,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                                 fNormalizeAttributes_) == -1) {
                             fLastWasUnclosedCommentOrCdata_ = true;
                         }
-                        value = fStringBuffer.toString();
+                        value = internAttrValue(fStringBuffer);
                         if (fPlainAttributeValues_) {
                             plainValue = fStringBufferPlainAttribValue.toString();
                         }
@@ -2791,7 +3069,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                             fPlainAttributeValues_ ? fStringBufferPlainAttribValue : null) == -1) {
                         fLastWasUnclosedCommentOrCdata_ = true;
                     }
-                    value = fStringBuffer.toString();
+                    value = internAttrValue(fStringBuffer);
                     if (fPlainAttributeValues_) {
                         plainValue = fStringBufferPlainAttribValue.toString();
                     }
@@ -3552,7 +3830,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         int offset_;
         int length_;
 
-        private static final int REWIND_MARGIN = 64;
+        static final int REWIND_MARGIN = 64;
 
         private final int chunkSize_;
         private Reader stream_;
@@ -3565,9 +3843,17 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         CurrentEntity(final Reader stream, final int bufferSize, final String publicId,
                 final String systemId, final String baseSystemId, final String literalSystemId,
                 final String encoding) {
+            this(stream, bufferSize, null, publicId, systemId, baseSystemId, literalSystemId, encoding);
+        }
+
+        CurrentEntity(final Reader stream, final int bufferSize, final char[] reusableBuffer,
+                final String publicId, final String systemId, final String baseSystemId,
+                final String literalSystemId, final String encoding) {
             stream_ = stream;
             chunkSize_ = Math.max(64, bufferSize);
-            buffer_ = new char[chunkSize_ + REWIND_MARGIN];
+            final int minLen = chunkSize_ + REWIND_MARGIN;
+            buffer_ = (reusableBuffer != null && reusableBuffer.length >= minLen)
+                    ? reusableBuffer : new char[minLen];
             this.publicId = publicId;
             this.systemId = systemId;
             this.baseSystemId = baseSystemId;

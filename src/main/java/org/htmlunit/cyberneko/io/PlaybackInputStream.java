@@ -31,7 +31,7 @@ public final class PlaybackInputStream extends InputStream {
     /** Default maximum number of bytes recorded for charset re-decoding (64 KiB). */
     public static final int DEFAULT_MAX_PLAYBACK_BYTES = 65_536;
 
-    private static final int INITIAL_BUFFER_SIZE = 1024;
+    private static final int INITIAL_BUFFER_SIZE = 512;
 
     private final InputStream in_;
     private final int maxPlaybackBytes_;
@@ -50,10 +50,16 @@ public final class PlaybackInputStream extends InputStream {
     private boolean canPlayback_ = true;
     /** True when the underlying stream is drained after BOM detection with recording disabled. */
     private boolean cleared_;
-    /** Pushback bytes left over from BOM detection when {@link #clear()} or limit drop occurs. */
+    /** Pushback bytes left over when {@link #clear()} discards a non-trivial playback buffer. */
     private byte[] pushback_;
     private int pushbackOffset_;
     private int pushbackLength_;
+    /** Zero-allocation inline BOM probe pushback bytes (at most 3 bytes). */
+    private byte probe0_;
+    private byte probe1_;
+    private byte probe2_;
+    private int probeOffset_;
+    private int probeLength_;
 
     /**
      * Wraps {@code in} with {@link #DEFAULT_MAX_PLAYBACK_BYTES}.
@@ -97,7 +103,7 @@ public final class PlaybackInputStream extends InputStream {
         }
         final int b2 = in_.read();
         if (b2 == -1) {
-            storeProbeBytes((byte) b1);
+            storeProbe1((byte) b1);
             return;
         }
         if (b1 == 0xFF && b2 == 0xFE) {
@@ -118,14 +124,14 @@ public final class PlaybackInputStream extends InputStream {
                 return;
             }
             if (b3 == -1) {
-                storeProbeBytes((byte) b1, (byte) b2);
+                storeProbe2((byte) b1, (byte) b2);
             }
             else {
-                storeProbeBytes((byte) b1, (byte) b2, (byte) b3);
+                storeProbe3((byte) b1, (byte) b2, (byte) b3);
             }
             return;
         }
-        storeProbeBytes((byte) b1, (byte) b2);
+        storeProbe2((byte) b1, (byte) b2);
     }
 
     /**
@@ -155,9 +161,22 @@ public final class PlaybackInputStream extends InputStream {
             canPlayback_ = false;
             if (offset_ < length_) {
                 final int remaining = length_ - offset_;
-                pushback_ = Arrays.copyOfRange(buffer_, offset_, length_);
-                pushbackOffset_ = 0;
-                pushbackLength_ = remaining;
+                if (remaining <= 3 && probeOffset_ >= probeLength_) {
+                    probeOffset_ = 0;
+                    probeLength_ = remaining;
+                    probe0_ = buffer_[offset_];
+                    if (remaining > 1) {
+                        probe1_ = buffer_[offset_ + 1];
+                    }
+                    if (remaining > 2) {
+                        probe2_ = buffer_[offset_ + 2];
+                    }
+                }
+                else {
+                    pushback_ = Arrays.copyOfRange(buffer_, offset_, length_);
+                    pushbackOffset_ = 0;
+                    pushbackLength_ = remaining;
+                }
             }
             buffer_ = null;
             length_ = 0;
@@ -166,7 +185,26 @@ public final class PlaybackInputStream extends InputStream {
     }
 
     @Override
+    public int available() throws IOException {
+        int avail = probeLength_ - probeOffset_;
+        if (pushback_ != null) {
+            avail += Math.max(0, pushbackLength_ - pushbackOffset_);
+        }
+        if (!cleared_ && offset_ < length_) {
+            avail += length_ - offset_;
+        }
+        final int streamAvail = in_.available();
+        if (streamAvail > 0) {
+            avail = (avail > Integer.MAX_VALUE - streamAvail) ? Integer.MAX_VALUE : avail + streamAvail;
+        }
+        return avail;
+    }
+
+    @Override
     public int read() throws IOException {
+        if (probeOffset_ < probeLength_) {
+            return nextProbeByte() & 0xFF;
+        }
         if (pushback_ != null) {
             if (pushbackOffset_ < pushbackLength_) {
                 return pushback_[pushbackOffset_++] & 0xFF;
@@ -203,6 +241,25 @@ public final class PlaybackInputStream extends InputStream {
         Objects.checkFromIndexSize(off, len, array.length);
         if (len == 0) {
             return 0;
+        }
+        if (probeOffset_ < probeLength_) {
+            final int avail = probeLength_ - probeOffset_;
+            final int toCopy = Math.min(avail, len);
+            for (int i = 0; i < toCopy; i++) {
+                array[off + i] = nextProbeByte();
+            }
+            if (toCopy < len && probeOffset_ >= probeLength_ && pushback_ == null && !recording_) {
+                try {
+                    final int extra = in_.read(array, off + toCopy, len - toCopy);
+                    if (extra > 0) {
+                        return toCopy + extra;
+                    }
+                }
+                catch (final IOException ignored) {
+                    return toCopy;
+                }
+            }
+            return toCopy;
         }
         if (pushback_ != null) {
             final int avail = pushbackLength_ - pushbackOffset_;
@@ -279,19 +336,72 @@ public final class PlaybackInputStream extends InputStream {
         in_.close();
     }
 
-    private void storeProbeBytes(final byte... bytes) {
-        if (!recording_ || bytes.length > maxPlaybackBytes_) {
-            if (bytes.length > maxPlaybackBytes_) {
+    private byte nextProbeByte() {
+        final int idx = probeOffset_++;
+        if (probeOffset_ >= probeLength_) {
+            probeOffset_ = 0;
+            probeLength_ = 0;
+        }
+        return switch (idx) {
+            case 0 -> probe0_;
+            case 1 -> probe1_;
+            default -> probe2_;
+        };
+    }
+
+    private void storeProbe1(final byte b0) {
+        if (!recording_ || maxPlaybackBytes_ < 1) {
+            if (maxPlaybackBytes_ < 1) {
                 disableRecording();
             }
-            pushback_ = bytes;
-            pushbackOffset_ = 0;
-            pushbackLength_ = bytes.length;
+            probe0_ = b0;
+            probeOffset_ = 0;
+            probeLength_ = 1;
             return;
         }
-        ensureBufferCapacity(bytes.length);
-        System.arraycopy(bytes, 0, buffer_, 0, bytes.length);
-        length_ = bytes.length;
+        ensureBufferCapacity(1);
+        buffer_[0] = b0;
+        length_ = 1;
+        offset_ = 0;
+        pushbackEnd_ = 0;
+    }
+
+    private void storeProbe2(final byte b0, final byte b1) {
+        if (!recording_ || maxPlaybackBytes_ < 2) {
+            if (maxPlaybackBytes_ < 2) {
+                disableRecording();
+            }
+            probe0_ = b0;
+            probe1_ = b1;
+            probeOffset_ = 0;
+            probeLength_ = 2;
+            return;
+        }
+        ensureBufferCapacity(2);
+        buffer_[0] = b0;
+        buffer_[1] = b1;
+        length_ = 2;
+        offset_ = 0;
+        pushbackEnd_ = 0;
+    }
+
+    private void storeProbe3(final byte b0, final byte b1, final byte b2) {
+        if (!recording_ || maxPlaybackBytes_ < 3) {
+            if (maxPlaybackBytes_ < 3) {
+                disableRecording();
+            }
+            probe0_ = b0;
+            probe1_ = b1;
+            probe2_ = b2;
+            probeOffset_ = 0;
+            probeLength_ = 3;
+            return;
+        }
+        ensureBufferCapacity(3);
+        buffer_[0] = b0;
+        buffer_[1] = b1;
+        buffer_[2] = b2;
+        length_ = 3;
         offset_ = 0;
         pushbackEnd_ = 0;
     }

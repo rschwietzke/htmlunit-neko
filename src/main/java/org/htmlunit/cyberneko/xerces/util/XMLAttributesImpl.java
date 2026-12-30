@@ -52,6 +52,49 @@ public class XMLAttributesImpl implements XMLAttributes {
         length_ = count;
     }
 
+    /**
+     * Copies all active attributes from {@code other} into this instance in place, reusing pooled
+     * {@link Attribute} and {@link QName} slots without heap allocations in steady state.
+     *
+     * @param other source attributes (may be {@code null})
+     */
+    public void copyFrom(final XMLAttributes other) {
+        removeAllAttributes();
+        if (other == null) {
+            return;
+        }
+        if (other instanceof XMLAttributesImpl impl) {
+            final int count = impl.length_;
+            attributes_.ensureCapacity(count);
+            for (int i = 0; i < count; i++) {
+                final Attribute src = impl.attributes_.get(i);
+                final boolean isExt = src instanceof AttributeExt;
+                final Attribute dst = acquireSlot(i, isExt);
+                dst.name_.setValues(src.name_);
+                dst.type_ = src.type_;
+                dst.value_ = src.value_;
+                dst.specified_ = src.specified_;
+                if (isExt) {
+                    ((AttributeExt) dst).nonNormalizedValue_ = ((AttributeExt) src).nonNormalizedValue_;
+                }
+            }
+            length_ = count;
+        }
+        else {
+            final int count = other.getLength();
+            attributes_.ensureCapacity(count);
+            for (int i = 0; i < count; i++) {
+                final Attribute dst = acquireSlot(i, true);
+                other.getName(i, dst.name_);
+                dst.type_ = other.getType(i);
+                dst.value_ = other.getValue(i);
+                ((AttributeExt) dst).nonNormalizedValue_ = other.getNonNormalizedValue(i);
+                dst.specified_ = other.isSpecified(i);
+            }
+            length_ = count;
+        }
+    }
+
     @Override
     public int addAttribute(final QName attrName, final String attrType, final String attrValue) {
         final int index = length_++;

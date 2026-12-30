@@ -111,13 +111,46 @@ public class HTMLElementImpl extends ElementImpl implements HTMLElement {
         if (attrName == null || attributes_ == null) {
             return null;
         }
-        Attr attr = super.getAttributeNode(attrName.toLowerCase(Locale.ROOT));
-        if (attr != null) {
+        boolean pureAscii = true;
+        int firstUpper = -1;
+        final int nameLen = attrName.length();
+        for (int i = 0; i < nameLen; i++) {
+            final char c = attrName.charAt(i);
+            if (c >= 128) {
+                pureAscii = false;
+                break;
+            }
+            if (c >= 'A' && c <= 'Z' && firstUpper < 0) {
+                firstUpper = i;
+            }
+        }
+        final String lower;
+        if (!pureAscii) {
+            lower = attrName.toLowerCase(Locale.ROOT);
+        }
+        else if (firstUpper < 0) {
+            lower = attrName;
+        }
+        else {
+            final char[] buf = attrName.toCharArray();
+            buf[firstUpper] = (char) (buf[firstUpper] + 32);
+            for (int i = firstUpper + 1; i < nameLen; i++) {
+                final char c = buf[i];
+                if (c >= 'A' && c <= 'Z') {
+                    buf[i] = (char) (c + 32);
+                }
+            }
+            lower = new String(buf);
+        }
+        Attr attr = super.getAttributeNode(lower);
+        if (attr != null || (pureAscii && !attributes_.hasNonLowerNames())) {
             return attr;
         }
-        attr = super.getAttributeNode(attrName);
-        if (attr != null) {
-            return attr;
+        if (lower != attrName) {
+            attr = super.getAttributeNode(attrName);
+            if (attr != null) {
+                return attr;
+            }
         }
         final int len = attributes_.getLength();
         for (int i = 0; i < len; i++) {

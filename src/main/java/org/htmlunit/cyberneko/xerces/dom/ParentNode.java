@@ -73,10 +73,10 @@ public abstract class ParentNode extends ChildNode {
             synchronizeChildren();
         }
         super.setOwnerDocument(doc);
-        ownerDocument = doc;
         for (ChildNode child = firstChild; child != null; child = child.nextSibling_) {
             child.setOwnerDocument(doc);
         }
+        ownerDocument = doc;
     }
 
     @Override

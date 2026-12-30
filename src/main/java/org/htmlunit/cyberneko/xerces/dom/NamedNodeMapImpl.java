@@ -31,6 +31,7 @@ public class NamedNodeMapImpl implements NamedNodeMap {
     protected static final short READONLY = 0x01;
     protected static final short CHANGED = 0x02;
     protected static final short HASDEFAULTS = 0x04;
+    static final short HAS_NON_LOWER_NAMES = 0x08;
 
     protected short flags;
     protected List<Node> nodes;
@@ -38,6 +39,34 @@ public class NamedNodeMapImpl implements NamedNodeMap {
 
     protected NamedNodeMapImpl(final NodeImpl ownerNode) {
         this.ownerNode = ownerNode;
+    }
+
+    public final void ensureCapacity(final int minCapacity) {
+        if (minCapacity <= 0) {
+            return;
+        }
+        if (nodes == null) {
+            nodes = new ArrayList<>(minCapacity);
+        }
+        else if (nodes instanceof ArrayList<Node> list) {
+            list.ensureCapacity(minCapacity);
+        }
+    }
+
+    public final boolean hasNonLowerNames() {
+        return (flags & HAS_NON_LOWER_NAMES) != 0;
+    }
+
+    public final void markNameCase(final String name) {
+        if ((flags & HAS_NON_LOWER_NAMES) == 0 && name != null) {
+            for (int i = 0, len = name.length(); i < len; i++) {
+                final char c = name.charAt(i);
+                if ((c >= 'A' && c <= 'Z') || c >= 128) {
+                    flags |= HAS_NON_LOWER_NAMES;
+                    return;
+                }
+            }
+        }
     }
 
     @Override
@@ -67,7 +96,9 @@ public class NamedNodeMapImpl implements NamedNodeMap {
         if (nodes == null) {
             nodes = new ArrayList<>(4);
         }
-        final int idx = findNamePoint(arg.getNodeName());
+        final String name = arg.getNodeName();
+        markNameCase(name);
+        final int idx = findNamePoint(name);
         if (idx >= 0) {
             return nodes.set(idx, arg);
         }
@@ -80,11 +111,13 @@ public class NamedNodeMapImpl implements NamedNodeMap {
         if (nodes == null) {
             nodes = new ArrayList<>(4);
         }
+        final String name = arg.getNodeName();
+        markNameCase(name);
         final int idx = findNamePoint(arg.getNamespaceURI(), arg.getLocalName());
         if (idx >= 0) {
             return nodes.set(idx, arg);
         }
-        final int p = findNamePoint(arg.getNodeName());
+        final int p = findNamePoint(name);
         nodes.add(p >= 0 ? p : -1 - p, arg);
         return null;
     }
@@ -117,6 +150,7 @@ public class NamedNodeMapImpl implements NamedNodeMap {
     }
 
     protected void cloneContent(final NamedNodeMapImpl srcmap) {
+        flags = (short) ((flags & ~HAS_NON_LOWER_NAMES) | (srcmap.flags & HAS_NON_LOWER_NAMES));
         final List<Node> srcnodes = srcmap.nodes;
         if (srcnodes != null && !srcnodes.isEmpty()) {
             nodes = new ArrayList<>(srcnodes.size());
@@ -207,5 +241,6 @@ public class NamedNodeMapImpl implements NamedNodeMap {
         if (nodes != null) {
             nodes.clear();
         }
+        flags &= ~HAS_NON_LOWER_NAMES;
     }
 }

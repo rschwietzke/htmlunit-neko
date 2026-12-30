@@ -213,6 +213,8 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
     /** Lazily allocated scratch lists for adoption / reopening formatting elements. */
     private List<Info> fReopenList_;
     private List<Info> fPendingReopen_;
+    /** Lazily allocated single-slot per-element-code pool for non-adopted attributed Info records. */
+    private Info[] fPooledAttrInfoByCode_;
 
     /** Package-private constructor wired by {@link HTMLConfiguration}. */
     HTMLTagBalancer(final HTMLConfiguration htmlConfiguration) {
@@ -779,10 +781,11 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                     notifyIgnoredStart(elem, attrs, augs);
                     return;
                 }
-                fElementStack.push(createInfo(element, elem, attrs));
+                final Info pushedInfo = createInfo(element, elem, attrs);
+                fElementStack.push(pushedInfo);
                 callStartElement(elem, attrs, augs);
                 if (element.isFormatting()) {
-                    pushFormattingElement(element, elem, attrs);
+                    pushFormattingElement(pushedInfo);
                 }
                 return;
             }
@@ -1225,9 +1228,9 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
             return;
         }
 
-        pushAndEmitStart(element, elem, attrs, augs);
+        final Info pushedInfo = pushAndEmitStart(element, elem, attrs, augs);
         if (element.isFormatting()) {
-            pushFormattingElement(element, elem, attrs);
+            pushFormattingElement(pushedInfo);
         }
     }
 
@@ -1885,7 +1888,10 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         return false;
     }
 
-    private void pushFormattingElement(final Element element, final QName elem, final XMLAttributes attrs) {
+    private void pushFormattingElement(final Info info) {
+        final Element element = info.element;
+        final String rawname = info.qname.getRawname();
+        final XMLAttributes attrs = info.attributes;
         // HTML5 Noah's Ark rule: keep at most 3 active formatting elements with identical name and attributes.
         int sameCount = 0;
         int oldestMatchIdx = -1;
@@ -1895,7 +1901,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                 break;
             }
             if (existing.element.code == element.code
-                    && existing.qname.getRawname().equals(elem.getRawname())
+                    && existing.qname.getRawname().equals(rawname)
                     && hasSameAttributes(existing.attributes, attrs)) {
                 sameCount++;
                 oldestMatchIdx = i;
@@ -1913,7 +1919,8 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
             fFormattingStack.data[--fFormattingStack.length] = null;
         }
         if (fFormattingStack.length < fMaxAdoptionDepth_) {
-            fFormattingStack.push(new Info(element, elem, attrs));
+            // If createInfo returned a cached static Info without attributes, reuse it directly!
+            fFormattingStack.push(info);
         }
     }
 
@@ -1947,10 +1954,12 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         return i;
     }
 
-    private void pushAndEmitStart(final Element element, final QName elem,
+    private Info pushAndEmitStart(final Element element, final QName elem,
             final XMLAttributes attrs, final Augmentations augs) {
-        fElementStack.push(createInfo(element, elem, attrs));
+        final Info info = createInfo(element, elem, attrs);
+        fElementStack.push(info);
         callStartElement(elem, attrs, augs);
+        return info;
     }
 
     private Info createInfo(final Element element, final QName elem, final XMLAttributes attrs) {
@@ -1986,6 +1995,22 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                     return cached;
                 }
             }
+        }
+        if (needAttrs && element.code >= 0 && element.code < ELEMENT_COUNT) {
+            Info[] pool = fPooledAttrInfoByCode_;
+            if (pool == null) {
+                pool = new Info[ELEMENT_COUNT];
+                fPooledAttrInfoByCode_ = pool;
+            }
+            else {
+                final Info pooled = pool[element.code];
+                if (pooled != null && pooled.element == element) {
+                    pool[element.code] = null;
+                    pooled.reinit(elem, attrs);
+                    return pooled;
+                }
+            }
+            return new Info(element, elem, attrs, true);
         }
         return new Info(element, elem, needAttrs ? attrs : null);
     }
@@ -2394,6 +2419,26 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         }
         removeFromFormattingStack(info.element.code);
         callEndElement(info.qname, augs);
+        if (info.poolable_
+                && (fPendingReopen_ == null || fPendingReopen_.isEmpty())
+                && (fReopenList_ == null || fReopenList_.isEmpty())
+                && !containsFormattingRef(info)) {
+            final Info[] pool = fPooledAttrInfoByCode_;
+            final short code = info.element.code;
+            if (pool != null && code >= 0 && code < ELEMENT_COUNT && pool[code] == null) {
+                info.clearForPool();
+                pool[code] = info;
+            }
+        }
+    }
+
+    private boolean containsFormattingRef(final Info target) {
+        for (int i = 0; i < fFormattingStack.length; i++) {
+            if (fFormattingStack.data[i] == target) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void removeFromFormattingStack(final short code) {
@@ -2726,10 +2771,13 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         public final Element element;
         public final QName qname;
         public XMLAttributes attributes;
+        final boolean poolable_;
+        private XMLAttributesImpl pooledAttrs_;
 
         Info(final Element element, final ImmutableQName immutableQName) {
             this.element = element;
             this.qname = immutableQName;
+            this.poolable_ = false;
         }
 
         public Info(final Element element, final QName qname) {
@@ -2737,19 +2785,57 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         }
 
         public Info(final Element element, final QName qname, final XMLAttributes attributes) {
+            this(element, qname, attributes, false);
+        }
+
+        Info(final Element element, final QName qname, final XMLAttributes attributes, final boolean poolable) {
             this.element = element;
             this.qname = new QName(qname);
+            this.poolable_ = poolable;
             if (attributes != null && attributes.getLength() > 0) {
-                final int len = attributes.getLength();
-                final XMLAttributesImpl copy = new XMLAttributesImpl();
-                final QName attrName = new QName();
-                for (int i = 0; i < len; i++) {
-                    attributes.getName(i, attrName);
-                    copy.addAttribute(attrName, attributes.getType(i), attributes.getValue(i),
-                            attributes.getNonNormalizedValue(i), attributes.isSpecified(i));
+                if (poolable) {
+                    final XMLAttributesImpl copy = attributes instanceof XMLAttributesImpl impl
+                            ? new XMLAttributesImpl(impl) : new XMLAttributesImpl();
+                    if (!(attributes instanceof XMLAttributesImpl)) {
+                        copy.copyFrom(attributes);
+                    }
+                    this.pooledAttrs_ = copy;
+                    this.attributes = copy;
                 }
-                this.attributes = copy;
+                else if (attributes instanceof XMLAttributesImpl impl) {
+                    this.attributes = new XMLAttributesImpl(impl);
+                }
+                else {
+                    final XMLAttributesImpl copy = new XMLAttributesImpl();
+                    copy.copyFrom(attributes);
+                    this.attributes = copy;
+                }
             }
+        }
+
+        void reinit(final QName elem, final XMLAttributes attrs) {
+            qname.setValues(elem);
+            if (attrs != null && attrs.getLength() > 0) {
+                if (pooledAttrs_ == null) {
+                    pooledAttrs_ = new XMLAttributesImpl();
+                }
+                pooledAttrs_.copyFrom(attrs);
+                attributes = pooledAttrs_;
+            }
+            else {
+                if (pooledAttrs_ != null) {
+                    pooledAttrs_.removeAllAttributes();
+                }
+                attributes = null;
+            }
+        }
+
+        void clearForPool() {
+            qname.setValues(null, null, null, null);
+            if (pooledAttrs_ != null) {
+                pooledAttrs_.removeAllAttributes();
+            }
+            attributes = null;
         }
 
         @Override

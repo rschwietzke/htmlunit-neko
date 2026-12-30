@@ -18,7 +18,9 @@ import java.io.IOException;
 
 import org.htmlunit.cyberneko.HTMLConfiguration;
 import org.htmlunit.cyberneko.HTMLElementsProvider;
+import org.htmlunit.cyberneko.filters.NamespaceBinder;
 import org.htmlunit.cyberneko.xerces.dom.CoreDocumentImpl;
+import org.htmlunit.cyberneko.xerces.dom.ElementImpl;
 import org.htmlunit.cyberneko.xerces.util.ErrorHandlerWrapper;
 import org.htmlunit.cyberneko.xerces.xni.Augmentations;
 import org.htmlunit.cyberneko.xerces.xni.NamespaceContext;
@@ -38,7 +40,6 @@ import org.w3c.dom.Document;
 import org.w3c.dom.DocumentFragment;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
-import org.w3c.dom.Text;
 import org.xml.sax.ErrorHandler;
 import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
@@ -65,12 +66,16 @@ public class DOMFragmentParser implements XMLDocumentHandler {
     private static final String DOCUMENT_FRAGMENT_FEATURE =
             "http://cyberneko.org/html/features/balance-tags/document-fragment";
 
+    private static final int DIRECT_TEXT_CHUNK_LIMIT = 1024;
+
     private final XMLParserConfiguration fParserConfiguration_;
+    private final XMLString fTextBuffer_ = new XMLString(128);
     private XMLDocumentSource fDocumentSource_;
     private DocumentFragment fDocumentFragment_;
     private Document fDocument_;
     private Node fCurrentNode_;
     private boolean fInCDATASection_;
+    private boolean fFirstChunk_;
 
     public DOMFragmentParser() {
         this(null);
@@ -97,6 +102,8 @@ public class DOMFragmentParser implements XMLDocumentHandler {
         fDocument_ = fragment.getOwnerDocument();
         fCurrentNode_ = fragment;
         fInCDATASection_ = false;
+        fFirstChunk_ = false;
+        fTextBuffer_.clear();
         final CoreDocumentImpl coreDoc = fDocument_ instanceof CoreDocumentImpl c ? c : null;
         final boolean prevErrorChecking = coreDoc != null && coreDoc.getErrorChecking();
         if (coreDoc != null) {
@@ -126,6 +133,8 @@ public class DOMFragmentParser implements XMLDocumentHandler {
             if (coreDoc != null) {
                 coreDoc.setErrorChecking(prevErrorChecking);
             }
+            fTextBuffer_.clear();
+            fFirstChunk_ = false;
             fDocumentFragment_ = null;
             fDocument_ = null;
             fCurrentNode_ = null;
@@ -188,6 +197,8 @@ public class DOMFragmentParser implements XMLDocumentHandler {
     public void startDocument(final XMLLocator locator, final String encoding,
             final NamespaceContext nscontext, final Augmentations augs) throws XNIException {
         fCurrentNode_ = fDocumentFragment_;
+        fFirstChunk_ = false;
+        fTextBuffer_.clear();
     }
 
     @Override
@@ -217,12 +228,14 @@ public class DOMFragmentParser implements XMLDocumentHandler {
                 return;
             }
         }
+        flushText();
         fCurrentNode_.appendChild(fDocument_.createProcessingInstruction(target, data.toString()));
     }
 
     @Override
     public void comment(final XMLString text, final Augmentations augs) throws XNIException {
         if (fDocument_ != null && fCurrentNode_ != null) {
+            flushText();
             fCurrentNode_.appendChild(fDocument_.createComment(text.toString()));
         }
     }
@@ -233,22 +246,29 @@ public class DOMFragmentParser implements XMLDocumentHandler {
         if (fDocument_ == null || fCurrentNode_ == null) {
             return;
         }
-        final Element el = element.getUri() != null && !element.getUri().isEmpty()
-                ? fDocument_.createElementNS(element.getUri(), element.getRawname())
+        flushText();
+        final String elemUri = element.getUri();
+        final Element el = elemUri != null && !elemUri.isEmpty()
+                ? fDocument_.createElementNS(elemUri, element.getRawname())
                 : fDocument_.createElement(element.getRawname());
         if (attrs != null) {
             final int count = attrs.getLength();
-            for (int i = 0; i < count; i++) {
-                final String uri = attrs.getURI(i);
-                final String qname = attrs.getQName(i);
-                final String val = attrs.getValue(i);
-                if (uri != null && !uri.isEmpty()
-                        && !org.htmlunit.cyberneko.filters.NamespaceBinder.XMLNS_URI.equals(uri)
-                        && !org.htmlunit.cyberneko.filters.NamespaceBinder.XML_URI.equals(uri)) {
-                    el.setAttributeNS(uri, qname, val);
+            if (count > 0) {
+                if (el instanceof ElementImpl elemImpl) {
+                    elemImpl.ensureAttributeCapacity(count);
                 }
-                else {
-                    el.setAttribute(qname, val);
+                for (int i = 0; i < count; i++) {
+                    final String uri = attrs.getURI(i);
+                    final String qname = attrs.getQName(i);
+                    final String val = attrs.getValue(i);
+                    if (uri != null && !uri.isEmpty()
+                            && !NamespaceBinder.XMLNS_URI.equals(uri)
+                            && !NamespaceBinder.XML_URI.equals(uri)) {
+                        el.setAttributeNS(uri, qname, val);
+                    }
+                    else {
+                        el.setAttribute(qname, val);
+                    }
                 }
             }
         }
@@ -269,37 +289,48 @@ public class DOMFragmentParser implements XMLDocumentHandler {
             return;
         }
         if (fInCDATASection_) {
-            final Node last = fCurrentNode_.getLastChild();
-            if (last != null && last.getNodeType() == Node.CDATA_SECTION_NODE) {
-                ((org.w3c.dom.CharacterData) last).appendData(text.toString());
+            fTextBuffer_.append(text);
+            return;
+        }
+        if (fTextBuffer_.length() > 0) {
+            fTextBuffer_.append(text);
+            return;
+        }
+        final Node last = fCurrentNode_.getLastChild();
+        if (last != null && last.getNodeType() == Node.TEXT_NODE) {
+            final String prev = last.getNodeValue();
+            if (prev != null && !prev.isEmpty()) {
+                fTextBuffer_.append(prev);
+                last.setNodeValue("");
             }
-            else {
-                fCurrentNode_.appendChild(fDocument_.createCDATASection(text.toString()));
-            }
+            fTextBuffer_.append(text);
+            fFirstChunk_ = false;
+        }
+        else if (text.length() < DIRECT_TEXT_CHUNK_LIMIT) {
+            fCurrentNode_.appendChild(fDocument_.createTextNode(text.toString()));
+            fFirstChunk_ = true;
         }
         else {
-            final Node last = fCurrentNode_.getLastChild();
-            if (last != null && last.getNodeType() == Node.TEXT_NODE) {
-                ((Text) last).appendData(text.toString());
-            }
-            else {
-                fCurrentNode_.appendChild(fDocument_.createTextNode(text.toString()));
-            }
+            fTextBuffer_.append(text);
+            fFirstChunk_ = false;
         }
     }
 
     @Override
     public void startCDATA(final Augmentations augs) throws XNIException {
+        flushText();
         fInCDATASection_ = true;
     }
 
     @Override
     public void endCDATA(final Augmentations augs) throws XNIException {
+        flushText();
         fInCDATASection_ = false;
     }
 
     @Override
     public void endElement(final QName element, final Augmentations augs) throws XNIException {
+        flushText();
         if (fCurrentNode_ != null && fCurrentNode_ != fDocumentFragment_) {
             final Node parent = fCurrentNode_.getParentNode();
             if (parent != null) {
@@ -310,7 +341,32 @@ public class DOMFragmentParser implements XMLDocumentHandler {
 
     @Override
     public void endDocument(final Augmentations augs) throws XNIException {
-        // nothing extra
+        flushText();
+    }
+
+    private void flushText() {
+        fFirstChunk_ = false;
+        if (fTextBuffer_.length() > 0 && fDocument_ != null && fCurrentNode_ != null) {
+            final String value = fTextBuffer_.toString();
+            fTextBuffer_.clear();
+            final Node last = fCurrentNode_.getLastChild();
+            if (fInCDATASection_) {
+                if (last != null && last.getNodeType() == Node.CDATA_SECTION_NODE) {
+                    final String prev = last.getNodeValue();
+                    last.setNodeValue(prev == null || prev.isEmpty() ? value : prev + value);
+                }
+                else {
+                    fCurrentNode_.appendChild(fDocument_.createCDATASection(value));
+                }
+            }
+            else if (last != null && last.getNodeType() == Node.TEXT_NODE) {
+                final String prev = last.getNodeValue();
+                last.setNodeValue(prev == null || prev.isEmpty() ? value : prev + value);
+            }
+            else {
+                fCurrentNode_.appendChild(fDocument_.createTextNode(value));
+            }
+        }
     }
 
     public XMLParserConfiguration getXMLParserConfiguration() {

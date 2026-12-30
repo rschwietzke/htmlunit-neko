@@ -66,6 +66,15 @@ public class ElementImpl extends ParentNode implements Element, TypeInfo {
         return attributes_;
     }
 
+    public final void ensureAttributeCapacity(final int attrCount) {
+        if (attrCount > 0) {
+            if (attributes_ == null) {
+                attributes_ = new AttributeMap(this);
+            }
+            attributes_.ensureCapacity(attrCount);
+        }
+    }
+
     @Override
     public Node cloneNode(final boolean deep) {
         final ElementImpl clone = (ElementImpl) super.cloneNode(deep);
@@ -106,10 +115,10 @@ public class ElementImpl extends ParentNode implements Element, TypeInfo {
 
     @Override
     protected void setOwnerDocument(final CoreDocumentImpl doc) {
-        super.setOwnerDocument(doc);
         if (attributes_ != null) {
             attributes_.setOwnerDocument(doc);
         }
+        super.setOwnerDocument(doc);
     }
 
     @Override
@@ -211,6 +220,9 @@ public class ElementImpl extends ParentNode implements Element, TypeInfo {
             if (attr instanceof AttrNSImpl attrNS && !qualifiedName.equals(attr.getNodeName())) {
                 final int colon = qualifiedName.indexOf(':');
                 attrNS.setPrefix(colon < 0 ? null : qualifiedName.substring(0, colon));
+                if (attributes_ != null) {
+                    attributes_.markNameCase(qualifiedName);
+                }
             }
             attr.setValue(value);
         }

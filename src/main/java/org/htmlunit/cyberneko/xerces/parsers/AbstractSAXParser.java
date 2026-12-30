@@ -135,13 +135,21 @@ public abstract class AbstractSAXParser extends AbstractXMLDocumentParser implem
             try {
                 attrsProxy_.attributes_ = attributes;
                 attrsProxy_.namespaces_ = fNamespaces;
+                final String uri;
+                final String local;
                 if (fNamespaces) {
                     startNamespaceMapping();
+                    final String u = element.getUri();
+                    final String l = element.getLocalpart();
+                    uri = u != null ? u : "";
+                    local = l != null ? l : "";
                 }
-                final String uri = fNamespaces && element.getUri() != null ? element.getUri() : "";
-                final String local = fNamespaces && element.getLocalpart() != null ? element.getLocalpart() : "";
-                final String raw = element.getRawname() != null ? element.getRawname() : "";
-                contentHandler_.startElement(uri, local, raw, attrsProxy_);
+                else {
+                    uri = "";
+                    local = "";
+                }
+                final String r = element.getRawname();
+                contentHandler_.startElement(uri, local, r != null ? r : "", attrsProxy_);
             }
             catch (final SAXException e) {
                 throw new XNIException(e);
@@ -165,10 +173,20 @@ public abstract class AbstractSAXParser extends AbstractXMLDocumentParser implem
     public void endElement(final QName element, final Augmentations augs) throws XNIException {
         if (contentHandler_ != null) {
             try {
-                final String uri = fNamespaces && element.getUri() != null ? element.getUri() : "";
-                final String local = fNamespaces && element.getLocalpart() != null ? element.getLocalpart() : "";
-                final String raw = element.getRawname() != null ? element.getRawname() : "";
-                contentHandler_.endElement(uri, local, raw);
+                final String uri;
+                final String local;
+                if (fNamespaces) {
+                    final String u = element.getUri();
+                    final String l = element.getLocalpart();
+                    uri = u != null ? u : "";
+                    local = l != null ? l : "";
+                }
+                else {
+                    uri = "";
+                    local = "";
+                }
+                final String r = element.getRawname();
+                contentHandler_.endElement(uri, local, r != null ? r : "");
                 if (fNamespaces) {
                     endNamespaceMapping();
                 }
@@ -232,10 +250,13 @@ public abstract class AbstractSAXParser extends AbstractXMLDocumentParser implem
     public void endDocument(final Augmentations augs) throws XNIException {
         if (contentHandler_ != null) {
             try {
-                while (prefixTop_ > 0) {
-                    final String prefix = prefixStack_[--prefixTop_];
-                    prefixStack_[prefixTop_] = null;
-                    contentHandler_.endPrefixMapping(prefix);
+                if (prefixTop_ > 0) {
+                    Arrays.fill(prefixCounts_, 0, Math.min(elementDepth_ + 1, prefixCounts_.length), 0);
+                    while (prefixTop_ > 0) {
+                        final String prefix = prefixStack_[--prefixTop_];
+                        prefixStack_[prefixTop_] = null;
+                        contentHandler_.endPrefixMapping(prefix);
+                    }
                 }
                 elementDepth_ = 0;
                 contentHandler_.endDocument();
@@ -441,9 +462,6 @@ public abstract class AbstractSAXParser extends AbstractXMLDocumentParser implem
     }
 
     protected final void startNamespaceMapping() throws SAXException {
-        if (elementDepth_ == prefixCounts_.length) {
-            prefixCounts_ = Arrays.copyOf(prefixCounts_, prefixCounts_.length << 1);
-        }
         int declared = 0;
         final XMLAttributes attributes = attrsProxy_.attributes_;
         if (attributes != null) {
@@ -453,16 +471,23 @@ public abstract class AbstractSAXParser extends AbstractXMLDocumentParser implem
                 if (qname == null) {
                     continue;
                 }
-                final String uri = attributes.getURI(i);
-                final boolean isXmlns = NamespaceContext.XMLNS_URI.equals(uri)
-                        || "xmlns".equalsIgnoreCase(qname)
-                        || (qname.length() > 6 && qname.charAt(5) == ':'
-                                && qname.regionMatches(true, 0, "xmlns", 0, 5));
+                final int qlen = qname.length();
+                if (qlen < 5) {
+                    continue;
+                }
+                final char c0 = qname.charAt(0);
+                if (c0 != 'x' && c0 != 'X') {
+                    continue;
+                }
+                final boolean isXmlns = (qlen == 5 && "xmlns".equalsIgnoreCase(qname))
+                        || (qlen > 6 && qname.charAt(5) == ':'
+                                && qname.regionMatches(true, 0, "xmlns", 0, 5))
+                        || NamespaceContext.XMLNS_URI.equals(attributes.getURI(i));
                 if (isXmlns) {
-                    if (qname.length() == 6) {
+                    if (qlen == 6) {
                         continue;
                     }
-                    final String prefix = qname.length() == 5 ? "" : qname.substring(6);
+                    final String prefix = qlen == 5 ? "" : qname.substring(6);
                     final String val = attributes.getValue(i);
                     if ("xmlns".equalsIgnoreCase(prefix)
                             || ("xml".equalsIgnoreCase(prefix) && !NamespaceContext.XML_URI.equals(val))) {
@@ -482,7 +507,14 @@ public abstract class AbstractSAXParser extends AbstractXMLDocumentParser implem
                 contentHandler_.startPrefixMapping("", rootDefaultUri);
             }
         }
-        prefixCounts_[elementDepth_++] = declared;
+        if (prefixTop_ > 0 || declared > 0) {
+            if (elementDepth_ >= prefixCounts_.length) {
+                prefixCounts_ = Arrays.copyOf(prefixCounts_,
+                        Math.max(elementDepth_ + 1, prefixCounts_.length << 1));
+            }
+            prefixCounts_[elementDepth_] = declared;
+        }
+        elementDepth_++;
     }
 
     private void pushPrefixMapping(final String prefix) {
@@ -496,11 +528,20 @@ public abstract class AbstractSAXParser extends AbstractXMLDocumentParser implem
         if (elementDepth_ <= 0) {
             return;
         }
-        final int declared = prefixCounts_[--elementDepth_];
-        for (int i = 0; i < declared; i++) {
-            final String prefix = prefixStack_[--prefixTop_];
-            prefixStack_[prefixTop_] = null;
-            contentHandler_.endPrefixMapping(prefix);
+        elementDepth_--;
+        if (prefixTop_ == 0) {
+            return;
+        }
+        if (elementDepth_ < prefixCounts_.length) {
+            final int declared = prefixCounts_[elementDepth_];
+            if (declared > 0) {
+                prefixCounts_[elementDepth_] = 0;
+                for (int i = 0; i < declared; i++) {
+                    final String prefix = prefixStack_[--prefixTop_];
+                    prefixStack_[prefixTop_] = null;
+                    contentHandler_.endPrefixMapping(prefix);
+                }
+            }
         }
     }
 
@@ -522,6 +563,7 @@ public abstract class AbstractSAXParser extends AbstractXMLDocumentParser implem
     private void clearPrefixMappings() {
         if (prefixTop_ > 0) {
             Arrays.fill(prefixStack_, 0, prefixTop_, null);
+            Arrays.fill(prefixCounts_, 0, Math.min(elementDepth_ + 1, prefixCounts_.length), 0);
             prefixTop_ = 0;
         }
         elementDepth_ = 0;

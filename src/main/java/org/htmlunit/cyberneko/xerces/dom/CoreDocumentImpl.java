@@ -64,6 +64,7 @@ public class CoreDocumentImpl extends ParentNode implements Document {
     private int documentNumber_;
     private int nodeCounter_;
     private Map<Node, Integer> nodeTable_;
+    private Map<Node, Map<String, Object>> userData_;
     private Map<String, Element> identifiers_;
     private NodeListCache freeCache_;
     private boolean xml11Version_;
@@ -501,6 +502,47 @@ public class CoreDocumentImpl extends ParentNode implements Document {
             nodeTable_ = new WeakHashMap<>(16);
         }
         return nodeTable_.computeIfAbsent(node, ignored -> ++nodeCounter_);
+    }
+
+    Object setNodeUserData(final NodeImpl node, final String key, final Object data) {
+        if (data == null) {
+            if (userData_ == null) {
+                return null;
+            }
+            final Map<String, Object> map = userData_.get(node);
+            if (map == null) {
+                return null;
+            }
+            final Object prev = map.remove(key);
+            if (map.isEmpty()) {
+                userData_.remove(node);
+                node.clearHasUserDataFlag();
+            }
+            return prev;
+        }
+        if (userData_ == null) {
+            userData_ = new WeakHashMap<>(8);
+        }
+        return userData_.computeIfAbsent(node, ignored -> new HashMap<>(4)).put(key, data);
+    }
+
+    Object getNodeUserData(final Node node, final String key) {
+        if (userData_ == null) {
+            return null;
+        }
+        final Map<String, Object> map = userData_.get(node);
+        return map != null ? map.get(key) : null;
+    }
+
+    Map<String, Object> removeNodeUserDataMap(final Node node) {
+        return userData_ != null ? userData_.remove(node) : null;
+    }
+
+    void putNodeUserDataMap(final Node node, final Map<String, Object> map) {
+        if (userData_ == null) {
+            userData_ = new WeakHashMap<>(8);
+        }
+        userData_.put(node, map);
     }
 
     @Override

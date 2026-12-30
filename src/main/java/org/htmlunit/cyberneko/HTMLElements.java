@@ -213,7 +213,7 @@ public class HTMLElements implements HTMLElementsProvider {
 
     static {
         final Element[] byCode = new Element[ELEMENT_COUNT];
-        final FastHashMap<String, Element> byName = new FastHashMap<>(256, 0.5f);
+        final FastHashMap<String, Element> byName = new FastHashMap<>(512, 0.5f);
         DEFAULT_NO_SUCH_ELEMENT = new Element(UNKNOWN, "", Element.CONTAINER,
                 new short[] {BODY, HEAD}, null);
         initDefaultElements(byCode, byName, DEFAULT_NO_SUCH_ELEMENT);
@@ -260,6 +260,9 @@ public class HTMLElements implements HTMLElementsProvider {
         }
         if (element.lowercaseName != null && !element.lowercaseName.isEmpty()) {
             byName.put(element.lowercaseName, element);
+        }
+        if (element.name != null && !element.name.isEmpty() && !element.name.equals(element.lowercaseName)) {
+            byName.put(element.name, element);
         }
     }
 
@@ -459,7 +462,7 @@ public class HTMLElements implements HTMLElementsProvider {
     public void setElement(final Element element) {
         if (shared_) {
             final Element[] detached = new Element[elementsByCode_.length];
-            final FastHashMap<String, Element> copy = new FastHashMap<>(256, 0.5f);
+            final FastHashMap<String, Element> copy = new FastHashMap<>(512, 0.5f);
             for (int i = 0; i < elementsByCode_.length; i++) {
                 final Element existing = elementsByCode_[i];
                 if (existing != null) {
@@ -467,6 +470,10 @@ public class HTMLElements implements HTMLElementsProvider {
                     detached[i] = cloned;
                     if (cloned.lowercaseName != null && !cloned.lowercaseName.isEmpty()) {
                         copy.put(cloned.lowercaseName, cloned);
+                    }
+                    if (cloned.name != null && !cloned.name.isEmpty()
+                            && !cloned.name.equals(cloned.lowercaseName)) {
+                        copy.put(cloned.name, cloned);
                     }
                 }
             }
@@ -482,14 +489,24 @@ public class HTMLElements implements HTMLElementsProvider {
         }
         if (target.code >= 0 && target.code < elementsByCode_.length) {
             final Element previous = elementsByCode_[target.code];
-            if (previous != null && previous.lowercaseName != null && !previous.lowercaseName.isEmpty()
-                    && !previous.lowercaseName.equals(target.lowercaseName)) {
-                elementsByName_.remove(previous.lowercaseName);
+            if (previous != null) {
+                if (previous.lowercaseName != null && !previous.lowercaseName.isEmpty()
+                        && !previous.lowercaseName.equals(target.lowercaseName)) {
+                    elementsByName_.remove(previous.lowercaseName);
+                }
+                if (previous.name != null && !previous.name.isEmpty()
+                        && !previous.name.equals(target.name)
+                        && !previous.name.equals(target.lowercaseName)) {
+                    elementsByName_.remove(previous.name);
+                }
             }
             elementsByCode_[target.code] = target;
         }
         if (target.lowercaseName != null && !target.lowercaseName.isEmpty()) {
             elementsByName_.put(target.lowercaseName, target);
+        }
+        if (target.name != null && !target.name.isEmpty() && !target.name.equals(target.lowercaseName)) {
+            elementsByName_.put(target.name, target);
         }
         // Rebuild parent Element[] references across the detached catalog so overriding a parent
         // (such as BODY, TABLE, or TR) updates every child element's parent graph consistently.
@@ -535,9 +552,18 @@ public class HTMLElements implements HTMLElementsProvider {
         if (ename == null || ename.isEmpty()) {
             return defaultElement;
         }
+        Element el = elementsByName_.get(ename);
+        if (el != null) {
+            return el;
+        }
         final String lower = toLowerAsciiFast(ename);
-        final Element el = elementsByName_.get(lower);
-        return el != null ? el : defaultElement;
+        if (lower != ename) {
+            el = elementsByName_.get(lower);
+            if (el != null) {
+                return el;
+            }
+        }
+        return defaultElement;
     }
 
     @Override
