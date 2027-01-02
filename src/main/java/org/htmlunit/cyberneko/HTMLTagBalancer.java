@@ -1414,7 +1414,15 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                 final boolean hasOuter = isHeading(elemCode)
                         ? findHeadingInScope() >= fFragmentContextDepth_
                         : findOpenElement(elemCode, elem.getRawname(), fMaxCloseSearchDepth_) >= fFragmentContextDepth_;
-                if (closesSvg(elemCode) && hasOuter) {
+                if (elemCode == HTMLElements.BR) {
+                    startElement(elem, EMPTY_ATTRS, synthesizedAugs());
+                }
+                else if (elemCode == HTMLElements.P && !hasOuter && !isSvgTitleOpen()) {
+                    closeElement(HTMLElements.SVG);
+                    callStartElement(elem, EMPTY_ATTRS, synthesizedAugs());
+                    callEndElement(elem, augs);
+                }
+                else if (closesSvg(elemCode) && hasOuter) {
                     closeElement(HTMLElements.SVG);
                     endElement(elem, augs);
                 }

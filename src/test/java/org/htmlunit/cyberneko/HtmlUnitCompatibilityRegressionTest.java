@@ -309,4 +309,29 @@ public class HtmlUnitCompatibilityRegressionTest {
                 List.of("HTML2007@5:8 End element <body> automatically closes element <p>."),
                 warnings);
     }
+
+    @Test
+    public void strayBrAndPEndTagsInsideSvgSynthesizeSiblings() throws Exception {
+        final HTMLDocumentImpl brDoc = parseHtml("<html><body><svg></br></body></html>");
+        final Node brBody = brDoc.getElementsByTagName("BODY").item(0);
+        final List<String> brChildren = new ArrayList<>();
+        for (int i = 0; i < brBody.getChildNodes().getLength(); i++) {
+            final Node child = brBody.getChildNodes().item(i);
+            if (child.getNodeType() == Node.ELEMENT_NODE) {
+                brChildren.add(child.getNodeName());
+            }
+        }
+        assertEquals(List.of("svg", "br"), brChildren);
+
+        final HTMLDocumentImpl pDoc = parseHtml("<html><body><svg></p></body></html>");
+        final Node pBody = pDoc.getElementsByTagName("BODY").item(0);
+        final List<String> pChildren = new ArrayList<>();
+        for (int i = 0; i < pBody.getChildNodes().getLength(); i++) {
+            final Node child = pBody.getChildNodes().item(i);
+            if (child.getNodeType() == Node.ELEMENT_NODE) {
+                pChildren.add(child.getNodeName());
+            }
+        }
+        assertEquals(List.of("svg", "p"), pChildren);
+    }
 }
