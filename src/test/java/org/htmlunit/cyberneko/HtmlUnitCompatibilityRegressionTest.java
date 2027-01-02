@@ -18,7 +18,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayInputStream;
 import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -28,7 +30,9 @@ import org.htmlunit.cyberneko.parsers.DOMParser;
 import org.htmlunit.cyberneko.xerces.xni.Augmentations;
 import org.htmlunit.cyberneko.xerces.xni.QName;
 import org.htmlunit.cyberneko.xerces.xni.XMLAttributes;
+import org.htmlunit.cyberneko.xerces.xni.parser.XMLErrorHandler;
 import org.htmlunit.cyberneko.xerces.xni.parser.XMLInputSource;
+import org.htmlunit.cyberneko.xerces.xni.parser.XMLParseException;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -246,5 +250,52 @@ public class HtmlUnitCompatibilityRegressionTest {
         final int i7 = events.indexOf("<input#i7/>");
         assertTrue(outerDivStart < i3 && i3 < i6 && i6 < i7 && i7 < outerDivEnd,
                 "i3, i6, and i7 should remain inside the outer <div>: " + events);
+    }
+
+    private static List<String> collectWarnings(final XMLInputSource source) throws Exception {
+        final List<String> warnings = new ArrayList<>();
+        final HTMLConfiguration config = new HTMLConfiguration();
+        config.setFeature("http://cyberneko.org/html/features/report-errors", true);
+        config.setFeature("http://cyberneko.org/html/features/augmentations", true);
+        config.setErrorHandler(new XMLErrorHandler() {
+            @Override
+            public void warning(final String domain, final String key, final XMLParseException ex) {
+                warnings.add(key + "@" + ex.getLineNumber() + ":" + ex.getColumnNumber() + " " + ex.getMessage());
+            }
+
+            @Override
+            public void error(final String domain, final String key, final XMLParseException ex) {
+                // ignore
+            }
+
+            @Override
+            public void fatalError(final String domain, final String key, final XMLParseException ex) {
+                // ignore
+            }
+        });
+        config.parse(source);
+        return warnings;
+    }
+
+    @Test
+    public void html1000OnlyForByteStreamsWithoutBomOrExplicitEncoding() throws Exception {
+        final String html = "<html><head></head><body><p>ok</p></body></html>";
+
+        final List<String> readerWarnings = collectWarnings(
+                new XMLInputSource(null, null, null, new StringReader(html), null));
+        assertTrue(readerWarnings.stream().noneMatch(w -> w.startsWith("HTML1000")),
+                "Reader input must not emit HTML1000: " + readerWarnings);
+
+        final List<String> explicitEncWarnings = collectWarnings(
+                new XMLInputSource(null, null, null,
+                        new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)), "UTF-8"));
+        assertTrue(explicitEncWarnings.stream().noneMatch(w -> w.startsWith("HTML1000")),
+                "Byte stream with explicit encoding must not emit HTML1000: " + explicitEncWarnings);
+
+        final List<String> missingEncWarnings = collectWarnings(
+                new XMLInputSource(null, null, null,
+                        new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)), null));
+        assertTrue(missingEncWarnings.stream().anyMatch(w -> w.startsWith("HTML1000")),
+                "Byte stream without BOM or explicit encoding must emit HTML1000: " + missingEncWarnings);
     }
 }

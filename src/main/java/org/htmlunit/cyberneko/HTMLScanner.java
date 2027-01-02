@@ -297,6 +297,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
     private boolean fLastWasUnclosedCommentOrCdata_;
     private boolean fCanChangeEncoding_;
     private boolean fSeenDoctype_;
+    private boolean fMissingEncoding_;
     private boolean fReportedMissingEncoding_;
     private boolean fIsEndDocumentSent_;
     private int fSvgDepth_;
@@ -392,6 +393,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         fPreserveBeginLocation_ = false;
         fStripLeadingEntityNewline_ = false;
         fSeenDoctype_ = false;
+        fMissingEncoding_ = false;
         fReportedMissingEncoding_ = false;
         fElementCount = 0;
         fElementDepth = 0;
@@ -589,6 +591,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         fElementCount = 0;
         fElementDepth = 0;
         fSeenDoctype_ = false;
+        fMissingEncoding_ = false;
         fReportedMissingEncoding_ = false;
         fIsEndDocumentSent_ = false;
         fSvgDepth_ = 0;
@@ -669,6 +672,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
         fPreserveBeginLocation_ = false;
         fStripLeadingEntityNewline_ = false;
         fSeenDoctype_ = false;
+        fMissingEncoding_ = false;
         fReportedMissingEncoding_ = false;
         fElementCount = 0;
         fElementDepth = 0;
@@ -1425,6 +1429,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                         fHasBomEncoding_ = false;
                         fCanChangeEncoding_ = !fIgnoreSpecifiedCharset_;
                         if (encoding == null) {
+                            fMissingEncoding_ = true;
                             encoding = fDefaultIANAEncoding;
                         }
                         fIANAEncoding = encoding;
@@ -2156,7 +2161,7 @@ public class HTMLScanner implements XMLDocumentSource, XMLLocator, HTMLComponent
                 if (entity.offset_ == entity.length_ && entity.load(0) == -1) {
                     return DONE;
                 }
-                if (fReportErrors_ && !fReportedMissingEncoding_ && !fHasBomEncoding_
+                if (fReportErrors_ && fMissingEncoding_ && !fReportedMissingEncoding_
                         && fErrorReporter != null) {
                     fReportedMissingEncoding_ = true;
                     fErrorReporter.reportWarning("HTML1000", null);
