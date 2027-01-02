@@ -151,4 +151,30 @@ public class HtmlUnitCompatibilityRegressionTest {
         assertEquals(List.of("<tr>", "<td>", "</td>", "<td>", "</td>", "</tr>"),
                 parseFragmentEvents("<td>1</td><td>Item 1</td>", tbodyContext));
     }
+
+    @Test
+    public void fragmentParagraphContextPreservesLocalpartOnClose() throws Exception {
+        final List<String> events = new ArrayList<>();
+        final HTMLConfiguration config = new HTMLConfiguration();
+        config.setFeature("http://cyberneko.org/html/features/balance-tags/document-fragment", true);
+        config.setFeature("http://cyberneko.org/html/features/augmentations", true);
+        config.setProperty(HTMLTagBalancer.FRAGMENT_CONTEXT_STACK, new QName[] {
+            new QName(null, "html", null, null),
+            new QName(null, "body", null, null),
+            new QName(null, "p", null, null)
+        });
+        config.setDocumentHandler(new DefaultFilter() {
+            @Override
+            public void startElement(final QName element, final XMLAttributes attrs, final Augmentations augs) {
+                events.add("START:" + element.getLocalpart() + ":" + element.getRawname());
+            }
+
+            @Override
+            public void endElement(final QName element, final Augmentations augs) {
+                events.add("END:" + element.getLocalpart() + ":" + element.getRawname());
+            }
+        });
+        config.parse(new XMLInputSource(null, null, null, new StringReader("<p>HtmlUnit</p>"), null));
+        assertEquals(List.of("END:p:null", "START:p:p", "END:p:p"), events);
+    }
 }

@@ -1047,15 +1047,13 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                     }
                 }
                 if (pIdx >= 0 && pIdx < fFragmentContextDepth_) {
-                    // Close context entries down through <p> emitting null QName end tags (")null").
-                    final QName nullName = new QName(null, null, null, null);
+                    // Close context entries down through <p>, preserving localpart while rawname remains null.
                     while (fElementStack.length > pIdx) {
                         final Info popped = fElementStack.pop();
                         if (fFragmentContextDepth_ > fElementStack.length) {
                             fFragmentContextDepth_ = fElementStack.length;
                         }
-                        callEndElement(popped.qname.getRawname() != null ? popped.qname : nullName,
-                                synthesizedAugs());
+                        callEndElement(popped.qname, synthesizedAugs());
                     }
                 }
             }
