@@ -1006,18 +1006,14 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                 notifyIgnoredStart(elem, attrs, augs);
                 return;
             }
-            if (!isForced && fElementStack.length > 0 && !isTemplateOpen()) {
-                final short top = fElementStack.peek().element.code;
-                if (top == HTMLElements.TABLE || top == HTMLElements.TBODY
-                        || top == HTMLElements.THEAD || top == HTMLElements.TFOOT
-                        || top == HTMLElements.TR) {
-                    callStartElement(elem, attrs, augs);
-                    final String uri = fNamespaces
-                            ? org.htmlunit.cyberneko.filters.NamespaceBinder.XHTML_1_0_URI : null;
-                    fTempQName_.setValues(elem.getPrefix(), elem.getLocalpart(), elem.getRawname(), uri);
-                    callEndElement(fTempQName_, synthesizedAugs());
-                    return;
-                }
+            if (!isForced && fElementStack.length > 0 && !isTemplateOpen() && isInTableStructureOutsideCell()) {
+                callStartElement(elem, attrs, augs);
+                final String uri = fNamespaces
+                        ? org.htmlunit.cyberneko.filters.NamespaceBinder.XHTML_1_0_URI : null;
+                fTempQName_.setValues(elem.getPrefix(), elem.getLocalpart(), elem.getRawname(), uri);
+                callEndElement(fTempQName_, synthesizedAugs());
+                fOpenedForm = false;
+                return;
             }
         }
 
@@ -1735,6 +1731,31 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
             final String raw = fElementStack.data[i].qname.getRawname();
             if ("foreignobject".equalsIgnoreCase(raw) || "desc".equalsIgnoreCase(raw)) {
                 return false;
+            }
+        }
+        return false;
+    }
+
+    private boolean isInTableStructureOutsideCell() {
+        if (!(fElementStack.isOpen(HTMLElements.TR)
+                || fElementStack.isOpen(HTMLElements.THEAD)
+                || fElementStack.isOpen(HTMLElements.TBODY)
+                || fElementStack.isOpen(HTMLElements.TFOOT)
+                || fElementStack.isOpen(HTMLElements.TABLE))) {
+            return false;
+        }
+        final int top = fElementStack.length - 1;
+        final int stop = Math.max(0, top - fMaxContextSearchDepth_ + 1);
+        for (int i = top; i >= stop; i--) {
+            final short code = fElementStack.data[i].element.code;
+            if (code == HTMLElements.TD || code == HTMLElements.TH
+                    || code == HTMLElements.CAPTION || code == HTMLElements.TEMPLATE) {
+                return false;
+            }
+            if (code == HTMLElements.TR || code == HTMLElements.THEAD
+                    || code == HTMLElements.TBODY || code == HTMLElements.TFOOT
+                    || code == HTMLElements.TABLE) {
+                return true;
             }
         }
         return false;

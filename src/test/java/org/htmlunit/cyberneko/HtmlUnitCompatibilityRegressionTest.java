@@ -177,4 +177,16 @@ public class HtmlUnitCompatibilityRegressionTest {
         config.parse(new XMLInputSource(null, null, null, new StringReader("<p>HtmlUnit</p>"), null));
         assertEquals(List.of("END:p:null", "START:p:p", "END:p:p"), events);
     }
+
+    @Test
+    public void formInsideTableDivClosesImmediately() throws Exception {
+        final HTMLDocumentImpl doc = parseHtml(
+                "<html><body><table><div>"
+                + "<form name='form1'><input type='hidden' name='1a'>"
+                + "<tr><td><input type='hidden' name='1b'></td></tr></form>"
+                + "</div></table></body></html>");
+        final Element form = (Element) doc.getElementsByTagName("FORM").item(0);
+        assertNotNull(form, "<form> should exist");
+        assertEquals(0, form.getChildNodes().getLength(), "<form> inside <table><div> should close immediately");
+    }
 }
