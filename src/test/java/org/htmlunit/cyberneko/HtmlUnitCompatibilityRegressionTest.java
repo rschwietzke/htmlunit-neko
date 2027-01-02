@@ -298,4 +298,15 @@ public class HtmlUnitCompatibilityRegressionTest {
         assertTrue(missingEncWarnings.stream().anyMatch(w -> w.startsWith("HTML1000")),
                 "Byte stream without BOM or explicit encoding must emit HTML1000: " + missingEncWarnings);
     }
+
+    @Test
+    public void html2007OnBodyEndReportsAtEndDocumentLocation() throws Exception {
+        final String html = "<html>\n<body>\n<p>foo\n</body>\n</html>";
+        final List<String> warnings = collectWarnings(
+                new XMLInputSource(null, null, null,
+                        new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)), "UTF-8"));
+        assertEquals(
+                List.of("HTML2007@5:8 End element <body> automatically closes element <p>."),
+                warnings);
+    }
 }

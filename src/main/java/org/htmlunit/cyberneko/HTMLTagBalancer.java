@@ -204,6 +204,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
     private Augmentations fDeferredIgnoredHeadEndAugs_;
     private Augmentations fHeadEndAugs_;
     private Augmentations fBodyEndAugs_;
+    private String fBodyEndRawName_;
     private Augmentations fHtmlEndAugs_;
     private boolean fSeenRealElement_;
     private int fForcedDepth_;
@@ -353,6 +354,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         fDeferredIgnoredHeadEndAugs_ = null;
         fHeadEndAugs_ = null;
         fBodyEndAugs_ = null;
+        fBodyEndRawName_ = null;
         fHtmlEndAugs_ = null;
     }
 
@@ -470,6 +472,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         fAfterFrameset_ = false;
         fHeadEndDeferred_ = false;
         fSeenBodyEnd_ = false;
+        fBodyEndRawName_ = null;
         fSeenHtmlEnd_ = false;
         fBodySynthesized_ = false;
         fIgnoredBodyCount_ = 0;
@@ -614,10 +617,17 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                     && !(info.element.code == HTMLElements.BODY && fSeenBodyEnd_)
                     && !(info.element.code == HTMLElements.HTML && fSeenHtmlEnd_)
                     && (fSeenRealElement_ || (info.element.code != HTMLElements.BODY
-                            && info.element.code != HTMLElements.HTML))
-                    && !(fSeenBodyEnd_ && info.element.code != HTMLElements.BODY
-                            && info.element.code != HTMLElements.HTML)) {
-                fErrorReporter.reportWarning("HTML2001", new Object[] {info.qname.getRawname()});
+                            && info.element.code != HTMLElements.HTML))) {
+                if (fSeenBodyEnd_ && info.element.code != HTMLElements.BODY
+                        && info.element.code != HTMLElements.HTML) {
+                    fErrorReporter.reportWarning("HTML2007", new Object[] {
+                        fBodyEndRawName_ != null ? fBodyEndRawName_ : modifyName("body"),
+                        info.qname.getRawname()
+                    });
+                }
+                else {
+                    fErrorReporter.reportWarning("HTML2001", new Object[] {info.qname.getRawname()});
+                }
             }
             Augmentations endAugs = synthesizedAugs();
             boolean wasDeferredHead = false;
@@ -1329,19 +1339,8 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                 }
                 if (!fSeenBodyEnd_) {
                     fSeenBodyEnd_ = true;
+                    fBodyEndRawName_ = elem.getRawname();
                     fBodyEndAugs_ = augs != null ? augs.clone() : null;
-                }
-                if (fReportErrors && fElementStack.length > fFragmentContextDepth_) {
-                    for (int i = fElementStack.length - 1; i >= fFragmentContextDepth_; i--) {
-                        final Info open = fElementStack.data[i];
-                        if (open.element.code == HTMLElements.BODY) {
-                            break;
-                        }
-                        if (open.element.code != HTMLElements.HTML) {
-                            fErrorReporter.reportWarning("HTML2007",
-                                    new Object[] {elem.getRawname(), open.qname.getRawname()});
-                        }
-                    }
                 }
             }
             else {
