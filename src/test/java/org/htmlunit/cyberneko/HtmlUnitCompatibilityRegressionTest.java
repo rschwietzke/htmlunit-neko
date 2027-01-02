@@ -1,0 +1,94 @@
+/*
+ * Copyright (c) 2017-2026 Ronald Brill
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.htmlunit.cyberneko;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.StringReader;
+
+import org.htmlunit.cyberneko.html.dom.HTMLDocumentImpl;
+import org.htmlunit.cyberneko.parsers.DOMParser;
+import org.htmlunit.cyberneko.xerces.xni.parser.XMLInputSource;
+import org.junit.jupiter.api.Test;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
+
+/**
+ * Regression tests for HtmlUnit 5.10.0 compatibility.
+ *
+ * @author Ronald Brill
+ */
+public class HtmlUnitCompatibilityRegressionTest {
+
+    private static HTMLDocumentImpl parseHtml(final String html) throws Exception {
+        final DOMParser parser = new DOMParser(HTMLDocumentImpl.class);
+        parser.parse(new XMLInputSource(null, null, null, new StringReader(html), null));
+        return (HTMLDocumentImpl) parser.getDocument();
+    }
+
+    @Test
+    public void prematureBodyEndBeforeDivCreatesBody() throws Exception {
+        final HTMLDocumentImpl doc = parseHtml(
+                "<!DOCTYPE html><html><head></head></body><div id='d1'>hello</div></body></html>");
+        final Element body = (Element) doc.getElementsByTagName("BODY").item(0);
+        assertNotNull(body, "<body> should be created even after premature </body>");
+        final Element div = doc.getElementById("d1");
+        assertNotNull(div, "<div id='d1'> should be present");
+        assertEquals(body, div.getParentNode(), "<div id='d1'> should be inside <body>");
+    }
+
+    @Test
+    public void prematureBodyEndBeforeScriptCreatesBody() throws Exception {
+        final HTMLDocumentImpl doc = parseHtml(
+                "<!DOCTYPE html><html></body><script>var x=1;</script></body></html>");
+        final Element body = (Element) doc.getElementsByTagName("BODY").item(0);
+        assertNotNull(body, "<body> should be created even after premature </body>");
+        final Element script = (Element) doc.getElementsByTagName("SCRIPT").item(0);
+        assertNotNull(script, "<script> should be present");
+    }
+
+    @Test
+    public void prematureBodyEndInHeadAllowsBodyCreation() throws Exception {
+        final HTMLDocumentImpl doc = parseHtml(
+                "<!DOCTYPE html><html><head></body></head><body></body></html>");
+        final Node html = doc.getDocumentElement();
+        int elementCount = 0;
+        final NodeList children = html.getChildNodes();
+        for (int i = 0; i < children.getLength(); i++) {
+            if (children.item(i).getNodeType() == Node.ELEMENT_NODE) {
+                elementCount++;
+            }
+        }
+        assertEquals(2, elementCount, "<html> should contain both <head> and <body>");
+    }
+
+    @Test
+    public void duplicateIgnoredBodyEndDoesNotDropSubsequentWhitespace() throws Exception {
+        final HTMLDocumentImpl doc = parseHtml(
+                "<!DOCTYPE html><html><head></head><body>\n"
+                + "<p id='p1'> <body></body> </p>\n"
+                + "<p id='p2'><body></body> </p>\n"
+                + "<p id='p3'> <body></body></p>\n"
+                + "</body></html>");
+        for (final String id : new String[] {"p1", "p2", "p3"}) {
+            final Element p = doc.getElementById(id);
+            assertNotNull(p, id + " should exist");
+            assertTrue(p.getChildNodes().getLength() > 0, id + " should retain whitespace child node");
+        }
+    }
+}

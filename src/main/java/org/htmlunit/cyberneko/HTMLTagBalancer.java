@@ -195,7 +195,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
     private boolean fSeenBodyEnd_;
     private boolean fSeenHtmlEnd_;
     private boolean fBodySynthesized_;
-    private boolean fIgnoredExplicitBody_;
+    private int fIgnoredBodyCount_;
     private boolean fIgnoredExplicitHtml_;
     private boolean fSkipNewlineAfterIgnoredHeadEnd_;
     private boolean fSawIgnoredHeadEnd_;
@@ -323,7 +323,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         fSeenBodyEnd_ = false;
         fSeenHtmlEnd_ = false;
         fBodySynthesized_ = false;
-        fIgnoredExplicitBody_ = false;
+        fIgnoredBodyCount_ = 0;
         fIgnoredExplicitHtml_ = false;
         fSkipNewlineAfterIgnoredHeadEnd_ = false;
         fSawIgnoredHeadEnd_ = false;
@@ -472,7 +472,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
         fSeenBodyEnd_ = false;
         fSeenHtmlEnd_ = false;
         fBodySynthesized_ = false;
-        fIgnoredExplicitBody_ = false;
+        fIgnoredBodyCount_ = 0;
         fIgnoredExplicitHtml_ = false;
         fSkipNewlineAfterIgnoredHeadEnd_ = false;
         fSawIgnoredHeadEnd_ = false;
@@ -901,9 +901,8 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                 && isPrefixedXhtmlBody(elem, attrs))) {
             if ((fDocumentFragment && (fFragmentContextDepth_ > 0 || (hadPriorElement && !fSeenRootElement)))
                     || isTemplateOpen() || fSeenBodyOrFrameset_) {
-                if (!isForced && fBodySynthesized_ && !isTemplateOpen()
-                        && !(fDocumentFragment && fFragmentContextDepth_ > 0)) {
-                    fIgnoredExplicitBody_ = true;
+                if (!fDocumentFragment && !isForced && !isTemplateOpen() && fSeenBodyElement) {
+                    fIgnoredBodyCount_++;
                 }
                 notifyIgnoredStart(elem, attrs, augs);
                 return;
@@ -1319,11 +1318,16 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
 
         if (elemCode == HTMLElements.BODY) {
             if (!fDocumentFragment) {
-                fSeenBodyOrFrameset_ = true;
-                if (fIgnoredExplicitBody_) {
+                if (fIgnoredBodyCount_ > 0 && !fIgnoreOutsideContent) {
+                    fIgnoredBodyCount_--;
                     return;
                 }
-                if (fIgnoreOutsideContent && fSeenBodyElement && !fSeenBodyEnd_) {
+                if (!fSeenBodyElement) {
+                    notifyIgnoredEnd(elem, augs);
+                    return;
+                }
+                fSeenBodyOrFrameset_ = true;
+                if (fIgnoreOutsideContent && !fSeenBodyEnd_) {
                     fSeenBodyEnd_ = true;
                     fBodyEndAugs_ = augs != null ? augs.clone() : null;
                     closeElementUpTo(HTMLElements.BODY, augs);
@@ -1333,10 +1337,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                     fSeenBodyEnd_ = true;
                     fBodyEndAugs_ = augs != null ? augs.clone() : null;
                 }
-                if (!fSeenBodyElement) {
-                    notifyIgnoredEnd(elem, augs);
-                }
-                else if (fReportErrors && fElementStack.length > fFragmentContextDepth_) {
+                if (fReportErrors && fElementStack.length > fFragmentContextDepth_) {
                     for (int i = fElementStack.length - 1; i >= fFragmentContextDepth_; i--) {
                         final Info open = fElementStack.data[i];
                         if (open.element.code == HTMLElements.BODY) {
