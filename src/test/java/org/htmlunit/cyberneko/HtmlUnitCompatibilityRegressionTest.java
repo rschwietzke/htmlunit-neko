@@ -189,4 +189,62 @@ public class HtmlUnitCompatibilityRegressionTest {
         assertNotNull(form, "<form> should exist");
         assertEquals(0, form.getChildNodes().getLength(), "<form> inside <table><div> should close immediately");
     }
+
+    @Test
+    public void mismatchedFormEndInsideDivIsIgnoredWithoutClosingDiv() throws Exception {
+        final List<String> ignoredStarts = new ArrayList<>();
+        final List<String> ignoredEnds = new ArrayList<>();
+        final List<String> events = new ArrayList<>();
+        final String html = "<html><body>"
+                + "<form name='f1'><input id='i1'><div><input id='i2'></form>"
+                + "<input id='i3'><form name='f2'><input id='i4'><div><input id='i5'></form>"
+                + "<input id='i6'></div><input id='i7'></div><input id='i8'>"
+                + "</body></html>";
+
+        final HTMLConfiguration config = new HTMLConfiguration();
+        config.setFeature("http://cyberneko.org/html/features/augmentations", true);
+        class RecordingFilter extends DefaultFilter implements HTMLTagBalancingListener {
+            @Override
+            public void startElement(final QName element, final XMLAttributes attrs, final Augmentations augs) {
+                final String id = attrs != null ? attrs.getValue("id") : null;
+                final String name = attrs != null ? attrs.getValue("name") : null;
+                events.add("<" + element.getRawname()
+                        + (name != null ? ":" + name : "")
+                        + (id != null ? "#" + id : "") + ">");
+            }
+
+            @Override
+            public void emptyElement(final QName element, final XMLAttributes attrs, final Augmentations augs) {
+                final String id = attrs != null ? attrs.getValue("id") : null;
+                events.add("<" + element.getRawname() + (id != null ? "#" + id : "") + "/>");
+            }
+
+            @Override
+            public void endElement(final QName element, final Augmentations augs) {
+                events.add("</" + element.getRawname() + ">");
+            }
+
+            @Override
+            public void ignoredStartElement(final QName element, final XMLAttributes attrs, final Augmentations augs) {
+                ignoredStarts.add(element.getRawname());
+            }
+
+            @Override
+            public void ignoredEndElement(final QName element, final Augmentations augs) {
+                ignoredEnds.add(element.getRawname());
+            }
+        }
+        config.setDocumentHandler(new RecordingFilter());
+        config.parse(new XMLInputSource(null, null, null, new StringReader(html), null));
+
+        assertEquals(List.of("form", "form"), ignoredEnds, "Both mismatched </form> tags should be ignored");
+        assertTrue(ignoredStarts.isEmpty(), "<form name='f2'> should not be ignored");
+        final int outerDivStart = events.indexOf("<div>");
+        final int outerDivEnd = events.lastIndexOf("</div>");
+        final int i3 = events.indexOf("<input#i3/>");
+        final int i6 = events.indexOf("<input#i6/>");
+        final int i7 = events.indexOf("<input#i7/>");
+        assertTrue(outerDivStart < i3 && i3 < i6 && i6 < i7 && i7 < outerDivEnd,
+                "i3, i6, and i7 should remain inside the outer <div>: " + events);
+    }
 }

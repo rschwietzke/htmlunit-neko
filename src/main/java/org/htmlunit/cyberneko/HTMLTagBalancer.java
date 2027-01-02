@@ -2493,6 +2493,9 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                 if (c == HTMLElements.TEMPLATE) {
                     return -1;
                 }
+                if (code == HTMLElements.FORM && c == HTMLElements.DIV) {
+                    return -1;
+                }
                 if (!crossTable && (c == HTMLElements.TABLE || c == HTMLElements.TD
                         || c == HTMLElements.TH || c == HTMLElements.CAPTION)) {
                     return -1;
