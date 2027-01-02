@@ -19,9 +19,15 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.StringReader;
+import java.util.ArrayList;
+import java.util.List;
 
+import org.htmlunit.cyberneko.filters.DefaultFilter;
 import org.htmlunit.cyberneko.html.dom.HTMLDocumentImpl;
 import org.htmlunit.cyberneko.parsers.DOMParser;
+import org.htmlunit.cyberneko.xerces.xni.Augmentations;
+import org.htmlunit.cyberneko.xerces.xni.QName;
+import org.htmlunit.cyberneko.xerces.xni.XMLAttributes;
 import org.htmlunit.cyberneko.xerces.xni.parser.XMLInputSource;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Element;
@@ -90,5 +96,59 @@ public class HtmlUnitCompatibilityRegressionTest {
             assertNotNull(p, id + " should exist");
             assertTrue(p.getChildNodes().getLength() > 0, id + " should retain whitespace child node");
         }
+    }
+
+    private static List<String> parseFragmentEvents(final String html, final QName[] contextStack) throws Exception {
+        final List<String> events = new ArrayList<>();
+        final HTMLConfiguration config = new HTMLConfiguration();
+        config.setFeature("http://cyberneko.org/html/features/balance-tags/document-fragment", true);
+        config.setFeature("http://cyberneko.org/html/features/augmentations", true);
+        config.setProperty(HTMLTagBalancer.FRAGMENT_CONTEXT_STACK, contextStack);
+        config.setDocumentHandler(new DefaultFilter() {
+            @Override
+            public void startElement(final QName element, final XMLAttributes attrs, final Augmentations augs) {
+                events.add("<" + element.getLocalpart() + ">");
+            }
+
+            @Override
+            public void endElement(final QName element, final Augmentations augs) {
+                events.add("</" + element.getLocalpart() + ">");
+            }
+        });
+        config.parse(new XMLInputSource(null, null, null, new StringReader(html), null));
+        return events;
+    }
+
+    @Test
+    public void fragmentTdInsideDetachedTrContextDoesNotSynthesizeTbodyOrTr() throws Exception {
+        final QName[] detachedTrContext = {
+            new QName(null, "tr", null, null),
+            new QName(null, "html", null, null),
+            new QName(null, "body", null, null)
+        };
+        assertEquals(List.of("<td>", "</td>", "<td>", "</td>"),
+                parseFragmentEvents("<td>1</td><td>Item 1</td>", detachedTrContext));
+
+        final QName[] fullTrContext = {
+            new QName(null, "html", null, null),
+            new QName(null, "body", null, null),
+            new QName(null, "table", null, null),
+            new QName(null, "tbody", null, null),
+            new QName(null, "tr", null, null)
+        };
+        assertEquals(List.of("<td>", "</td>", "<td>", "</td>"),
+                parseFragmentEvents("<td>1</td><td>Item 1</td>", fullTrContext));
+    }
+
+    @Test
+    public void fragmentTdInsideTbodyContextSynthesizesTrOnly() throws Exception {
+        final QName[] tbodyContext = {
+            new QName(null, "html", null, null),
+            new QName(null, "body", null, null),
+            new QName(null, "table", null, null),
+            new QName(null, "tbody", null, null)
+        };
+        assertEquals(List.of("<tr>", "<td>", "</td>", "<td>", "</td>", "</tr>"),
+                parseFragmentEvents("<td>1</td><td>Item 1</td>", tbodyContext));
     }
 }

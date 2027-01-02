@@ -1146,7 +1146,7 @@ public class HTMLTagBalancer implements XMLDocumentFilter, HTMLComponent {
                 && !isElementDepthExceeded()
                 && !(fElementStack.length > 0 && fElementStack.peek().element.code == HTMLElements.TEMPLATE)
                 && fElementStack.length >= fFragmentContextDepth_ && fElementStack.length > 0) {
-            final int limit = Math.max(fFragmentContextDepth_,
+            final int limit = Math.max(0,
                     fElementStack.length - Math.max(fMaxParentSearchDepth_, 100));
             boolean foundTr = false;
             boolean foundRowGroup = false;
